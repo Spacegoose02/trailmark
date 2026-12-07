@@ -37,7 +37,11 @@ h1{font-size:26px;margin:0 0 4px}
 .step textarea{width:100%;border:1px solid transparent;border-radius:8px;padding:4px 8px;resize:vertical;min-height:34px;font-size:16px;background:transparent}
 .step textarea:hover,.step textarea:focus{border-color:var(--line);outline:none;background:#fff}
 .step .tip-in{font-size:14px;background:#fff6f2;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;min-height:30px}
-.step .shot{grid-column:2;width:100%;border-radius:10px;border:1px solid var(--line);display:block}
+.shot-wrap{grid-column:2;position:relative;user-select:none}
+.step .shot{width:100%;border-radius:10px;border:1px solid var(--line);display:block}
+.shot-wrap.blurring{cursor:crosshair;outline:3px dashed var(--accent);outline-offset:3px;border-radius:10px}
+.blur-box{position:absolute;border:2px solid var(--accent);background:#f25c2a33;border-radius:4px;pointer-events:none}
+.blur-box.saving{background:#f25c2a66}
 .step .row{grid-column:2;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .step .row button{font-size:13px;padding:4px 10px}
 .step .row .spacer{flex:1}

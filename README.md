@@ -9,6 +9,7 @@ Record a task once and get a step-by-step how-to guide with screenshots, ready f
 - **Server** (Docker, self-hosted): stores guides, hosts the editor and share links, and runs a local AI model on
   your GPU to clean up the wording.
 - **Racky**: publish guides as Racky notes and doc-site pages, kept in sync.
+- **Privacy**: blur names, emails or numbers in any screenshot; passwords are never recorded.
 
 ```
  Windows app ─┐                     ┌─ Editor (/app/)

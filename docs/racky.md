@@ -69,7 +69,15 @@ _Recorded with Trailmark · [Edit in Trailmark](http://192.168.1.50:8080/app/#/g
 ```
 
 The note's title is the guide title; Racky shows it, so the content has no heading. Front matter isn't used because
-Racky's public pages currently print it as text (see the dev log).
+Racky 0.23's public pages print it as text when a note has no heading. That is fixed on the Racky branch
+[`fix/public-page-front-matter`](https://github.com/Spacegoose02/racky/compare/main...fix/public-page-front-matter);
+with it, front matter shows as a properties table:
+
+![Front matter on a Racky public page, fixed](images/racky-front-matter-fixed.png)
+
+Blurred areas are applied before upload, so Racky only ever receives the blurred picture:
+
+![Blurred step on the Racky doc site](images/racky-blurred-step.png)
 
 ## Racky API calls used
 

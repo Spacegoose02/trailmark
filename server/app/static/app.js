@@ -153,29 +153,81 @@ async function showGuide(id) {
     const tip = h('textarea', { class: 'tip-in', rows: 1, placeholder: 'Tip (optional)', hidden: !s.tip,
       oninput: (e) => { s.tip = e.target.value; save({ tip: s.tip }); } });
     tip.value = s.tip;
-    const img = s.image_url ? h('img', { class: 'shot', src: `${s.image_url}&t=${Date.now()}`, alt: '' }) : null;
+    const img = s.image_url ? h('img', { class: 'shot', src: `${s.image_url}&t=${Date.now()}`, alt: '', draggable: 'false' }) : null;
+    const reload = (fresh) => { Object.assign(s, fresh); render(); };
+
+    // Blur: drag rectangles over the screenshot. The server pixelates them in every copy it serves.
+    let blurMode = false;
+    const shotWrap = img ? h('div', { class: 'shot-wrap' }, img) : null;
+    if (shotWrap) {
+      let start = null, box = null;
+      const frac = (e) => { const r = img.getBoundingClientRect();
+        return { x: Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), y: Math.min(Math.max((e.clientY - r.top) / r.height, 0), 1) }; };
+      shotWrap.addEventListener('pointerdown', (e) => {
+        if (!blurMode) return;
+        e.preventDefault(); shotWrap.setPointerCapture(e.pointerId);
+        start = frac(e); box = h('div', { class: 'blur-box' }); shotWrap.append(box);
+      });
+      shotWrap.addEventListener('pointermove', (e) => {
+        if (!start) return;
+        const p = frac(e);
+        Object.assign(box.style, { left: `${Math.min(p.x, start.x) * 100}%`, top: `${Math.min(p.y, start.y) * 100}%`,
+          width: `${Math.abs(p.x - start.x) * 100}%`, height: `${Math.abs(p.y - start.y) * 100}%` });
+      });
+      shotWrap.addEventListener('pointerup', async (e) => {
+        if (!start) return;
+        const p = frac(e); const r = { x: Math.min(p.x, start.x), y: Math.min(p.y, start.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+        start = null;
+        if (r.w < 0.01 || r.h < 0.01) { box.remove(); return; }
+        box.classList.add('saving');
+        reload(await api(`/api/steps/${s.id}`, { method: 'PATCH', body: { redactions: [...(s.redactions || []), r] } }));
+        toast('Area blurred in every copy of this guide.');
+      });
+    }
+    const filePick = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const form = new FormData(); form.append('screenshot', f);
+      const res = await fetch(`/api/steps/${s.id}/screenshot`, { method: 'PUT', body: form, headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) return toast((await res.json().catch(() => ({}))).detail || 'Upload failed');
+      reload(await res.json());
+    } });
+    const addBelow = async () => {
+      const n = await api(`/api/guides/${id}/steps/manual`, { method: 'POST', body: { text: 'New step', after: s.id } });
+      g.steps.splice(i + 1, 0, n); render();
+      const t = list.children[i + 1]?.querySelector('textarea'); if (t) { t.focus(); t.select(); }
+    };
     const move = (d) => { const j = i + d; if (j < 0 || j >= g.steps.length) return;
       [g.steps[i], g.steps[j]] = [g.steps[j], g.steps[i]]; saveOrder(); };
 
-    const card = h('li', { class: 'step', draggable: 'true',
+    // Only the number badge starts a drag, so selecting text or blurring an area never moves the step.
+    const card = h('li', { class: 'step',
       ondragstart: (e) => { dragIdx = i; card.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; },
-      ondragend: () => card.classList.remove('dragging'),
+      ondragend: () => { card.classList.remove('dragging'); card.draggable = false; },
       ondragover: (e) => { e.preventDefault(); card.classList.add('drop-above'); },
       ondragleave: () => card.classList.remove('drop-above'),
       ondrop: (e) => { e.preventDefault(); card.classList.remove('drop-above');
         if (dragIdx == null || dragIdx === i) return;
         const [m] = g.steps.splice(dragIdx, 1); g.steps.splice(dragIdx < i ? i - 1 : i, 0, m); dragIdx = null; saveOrder(); } },
-      h('div', { class: 'num', title: 'Drag to reorder' }, i + 1),
+      h('div', { class: 'num', title: 'Drag to reorder', onpointerdown: () => { card.draggable = true; },
+        onpointerup: () => { card.draggable = false; } }, i + 1),
       h('div', {}, text, tip),
-      img,
+      shotWrap, filePick,
       h('div', { class: 'row' },
         h('button', { onclick: () => move(-1), disabled: i === 0, title: 'Move up' }, '↑'),
         h('button', { onclick: () => move(1), disabled: i === g.steps.length - 1, title: 'Move down' }, '↓'),
         h('button', { hidden: !tip.hidden, onclick: (e) => { tip.hidden = false; tip.focus(); e.target.hidden = true; } }, '+ Tip'),
         s.image_url && s.click_x != null ? h('button', { onclick: async () => {
-          Object.assign(s, await api(`/api/steps/${s.id}`, { method: 'PATCH', body: { highlight: !s.highlight } }));
-          img.src = `${s.image_url}&t=${Date.now()}`; render();
+          reload(await api(`/api/steps/${s.id}`, { method: 'PATCH', body: { highlight: !s.highlight } }));
         } }, s.highlight ? 'Hide highlight' : 'Show highlight') : null,
+        img ? h('button', { title: 'Drag over anything private (names, emails, numbers) to blur it', onclick: (e) => {
+          blurMode = !blurMode; shotWrap.classList.toggle('blurring', blurMode);
+          e.target.textContent = blurMode ? 'Done blurring' : 'Blur area';
+          if (blurMode) toast('Drag over the screenshot to blur an area.');
+        } }, 'Blur area') : null,
+        s.redactions?.length ? h('button', { onclick: async () => reload(await api(`/api/steps/${s.id}`, { method: 'PATCH', body: { redactions: [] } })) },
+          `Remove blur (${s.redactions.length})`) : null,
+        h('button', { onclick: () => filePick.click() }, img ? 'Replace picture' : 'Add picture'),
+        h('button', { onclick: addBelow, title: 'Add a step you write yourself, below this one' }, '+ Step below'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'danger', onclick: async () => {
           await api(`/api/steps/${s.id}`, { method: 'DELETE' });

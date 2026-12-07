@@ -26,6 +26,32 @@ A step with a tip:
 
 ![Step with tip](images/editor-step-tip.png)
 
+## Blur private information
+
+Screenshots often show names, emails, customer data or account numbers. Click **Blur area** under a step, then drag
+over anything private. Each box is pixelated and blurred on the server, so the original is never shown again:
+not on the share page, in PDF/HTML/Markdown exports, in Racky, or to the AI model. **Remove blur (n)** takes the
+boxes off again (the original is kept on the server so you can undo).
+
+Dragging a box (the dashed outline means blur mode is on):
+
+![Drawing a blur box](images/editor-blur-drawing.png)
+
+After saving, the note text is unreadable everywhere:
+
+![Blurred area](images/editor-blur-done.png)
+
+Blurring changes the picture only. If the step text quotes what was typed (`` Type `...` into ``), edit the text
+too, or turn off "Include what I type" in the recorder settings.
+
+## Add your own steps and pictures
+
+- **+ Step below** adds a step you write yourself, e.g. "Wait for the green confirmation".
+- **Replace picture** swaps in another image (a cleaner screenshot, a diagram). **Add picture** does the same on a
+  step that has none. A replaced picture has no click highlight and no blur boxes.
+
+![A step added by hand](images/editor-manual-step.png)
+
 ## AI polish
 
 **✨ Polish with AI** rewrites every step into a clear sentence, adds a tip where useful, and writes the title and

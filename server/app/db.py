@@ -51,6 +51,8 @@ MIGRATIONS = [
     "ALTER TABLE guides ADD COLUMN racky_error TEXT",
     "ALTER TABLE guides ADD COLUMN racky_images TEXT NOT NULL DEFAULT '{}'",
     "ALTER TABLE guides ADD COLUMN racky_public_url TEXT",
+    # Blurred areas on a step's screenshot, as fractions of the image: [{x, y, w, h}]
+    "ALTER TABLE steps ADD COLUMN redactions TEXT NOT NULL DEFAULT '[]'",
 ]
 
 
@@ -107,6 +109,7 @@ def shot_path(step_id: str, annotated: bool = False) -> Path:
 def _step(row) -> dict:
     d = dict(row)
     d["target"] = json.loads(d["target"] or "{}")
+    d["redactions"] = json.loads(d.get("redactions") or "[]")
     d["highlight"] = bool(d["highlight"])
     d["has_shot"] = bool(d["has_shot"])
     return d
@@ -188,9 +191,16 @@ def get_step(step_id: str) -> dict | None:
     return _step(row) if row else None
 
 
-def add_step(guide_id: str, s: dict) -> dict:
+def add_step(guide_id: str, s: dict, after: str | None = None) -> dict:
+    """Append a step, or insert it right after the step `after`."""
     with conn() as c:
         pos = c.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM steps WHERE guide_id=?", (guide_id,)).fetchone()[0]
+        if after:
+            row = c.execute("SELECT position FROM steps WHERE id=? AND guide_id=?", (after, guide_id)).fetchone()
+            if row:
+                nxt = c.execute("SELECT MIN(position) FROM steps WHERE guide_id=? AND position>?",
+                                (guide_id, row[0])).fetchone()[0]
+                pos = (row[0] + nxt) / 2 if nxt is not None else row[0] + 1
         row = dict(id=s.get("id") or new_id(), guide_id=guide_id, position=pos, kind=s["kind"], text=s["text"],
                    tip=s.get("tip", ""), highlight=int(s.get("highlight", True)),
                    target=json.dumps(s.get("target") or {}), click_x=s.get("click_x"), click_y=s.get("click_y"),
@@ -211,6 +221,10 @@ def update_step(step_id: str, fields: dict) -> dict | None:
             cols[k] = int(bool(fields[k]))
     if "target" in fields and fields["target"] is not None:
         cols["target"] = json.dumps(fields["target"])
+    if "redactions" in fields and fields["redactions"] is not None:
+        cols["redactions"] = json.dumps(fields["redactions"])
+    if fields.get("clear_click"):
+        cols["click_x"] = cols["click_y"] = None
     if cols:
         with conn() as c:
             c.execute(f"UPDATE steps SET {', '.join(f'{k}=?' for k in cols)} WHERE id=?", (*cols.values(), step_id))
@@ -237,7 +251,6 @@ def reorder(guide_id: str, step_ids: list[str]):
 
 
 def _remove_shots(step_id: str):
-    for a in (False, True):
-        p = shot_path(step_id, a)
+    for p in (shot_path(step_id), shot_path(step_id, True), SHOTS_DIR / f"{step_id}.r.jpg"):
         if p.exists():
             p.unlink()

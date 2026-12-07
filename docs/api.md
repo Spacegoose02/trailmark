@@ -24,7 +24,9 @@ instead of adding one.
 |---|---|---|
 | GET | `/api/guides` | Library |
 | GET / PATCH / DELETE | `/api/guides/{id}` | `PATCH { title?, description? }` |
-| PATCH / DELETE | `/api/steps/{id}` | `PATCH { text?, tip?, highlight? }` |
+| PATCH / DELETE | `/api/steps/{id}` | `PATCH { text?, tip?, highlight?, redactions? }`. `redactions` is the full list of blur boxes, as fractions of the image: `[{ x, y, w, h }]` |
+| PUT | `/api/steps/{id}/screenshot` | multipart `screenshot` (any image): replace the picture |
+| POST | `/api/guides/{id}/steps/manual` | `{ text, after? }`: a written step, after step `after` (or at the end) |
 | PUT | `/api/guides/{id}/order` | `{ step_ids: [...] }` |
 | PUT | `/api/guides/{id}/bulk` | `{ title?, description?, steps: [{ id, text, tip }] }` |
 | POST | `/api/guides/{id}/polish` | Start AI polish → job; `GET /api/jobs/{job_id}` for progress (`before` holds the undo data) |

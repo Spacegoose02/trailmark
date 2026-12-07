@@ -18,8 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, db, racky
-from .annotate import annotate
+from . import ai, db, images, racky
 from .describe import describe
 from .render import render_guide, render_markdown
 
@@ -132,16 +131,6 @@ def delete_guide(guide_id: str):
     return {"ok": True}
 
 
-def _save_shot(step: dict, raw: bytes):
-    db.shot_path(step["id"]).write_bytes(raw)
-    ann = annotate(raw, step)
-    a = db.shot_path(step["id"], True)
-    if ann:
-        a.write_bytes(ann)
-    elif a.exists():
-        a.unlink()
-
-
 @app.post("/api/guides/{guide_id}/steps", dependencies=[Depends(auth)])
 async def add_step(guide_id: str, event: str = Form(...), screenshot: UploadFile | None = File(default=None)):
     """Recorders post one raw event (+ screenshot). The server writes the step text."""
@@ -175,21 +164,79 @@ async def add_step(guide_id: str, event: str = Form(...), screenshot: UploadFile
         step = db.add_step(guide_id, fields)
         merged = False
     if raw:
-        _save_shot(step, raw)
+        images.save_upload(step, raw)
     return {"step": step, "merged": merged}
+
+
+class Box(BaseModel):
+    x: float
+    y: float
+    w: float
+    h: float
 
 
 class StepPatch(BaseModel):
     text: str | None = None
     tip: str | None = None
     highlight: bool | None = None
+    redactions: list[Box] | None = None
+
+
+def _clamp(b: Box) -> dict:
+    x, y = min(max(b.x, 0.0), 1.0), min(max(b.y, 0.0), 1.0)
+    return {"x": x, "y": y, "w": min(max(b.w, 0.0), 1.0 - x), "h": min(max(b.h, 0.0), 1.0 - y)}
 
 
 @app.patch("/api/steps/{step_id}", dependencies=[Depends(auth)])
 def patch_step(step_id: str, body: StepPatch):
     if not db.get_step(step_id):
         raise HTTPException(404, "Step not found")
-    return db.update_step(step_id, body.model_dump())
+    fields = body.model_dump(exclude={"redactions"})
+    if body.redactions is not None:
+        fields["redactions"] = [_clamp(b) for b in body.redactions][:50]
+    step = db.update_step(step_id, fields)
+    if body.redactions is not None:
+        images.render(step)
+    return with_step_url(step)
+
+
+def with_step_url(step: dict) -> dict:
+    g = db.get_guide(step["guide_id"], with_steps=False)
+    step["image_url"] = (f"/g/{g['share_id']}/img/{step['id']}.jpg?v={int(time.time())}"
+                         if step["has_shot"] else None)
+    return step
+
+
+@app.put("/api/steps/{step_id}/screenshot", dependencies=[Depends(auth)])
+async def replace_screenshot(step_id: str, screenshot: UploadFile = File(...)):
+    """Swap in another picture (e.g. a cleaner one). The click highlight and blurred areas are dropped."""
+    if not db.get_step(step_id):
+        raise HTTPException(404, "Step not found")
+    raw = await screenshot.read()
+    try:
+        from PIL import Image
+        img = Image.open(io.BytesIO(raw)).convert("RGB")
+    except Exception:
+        raise HTTPException(400, "That file isn't an image")
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=88)
+    step = db.update_step(step_id, {"has_shot": True, "redactions": [], "clear_click": True,
+                                    "vw": img.width, "vh": img.height})
+    images.save_upload(step, buf.getvalue())
+    return with_step_url(step)
+
+
+class ManualStep(BaseModel):
+    text: str = "New step"
+    after: str | None = None
+
+
+@app.post("/api/guides/{guide_id}/steps/manual", dependencies=[Depends(auth)])
+def add_manual_step(guide_id: str, body: ManualStep):
+    """A step you write yourself (no screenshot), optionally right after another step."""
+    must_guide(guide_id)
+    step = db.add_step(guide_id, {"kind": "note", "text": body.text.strip() or "New step"}, after=body.after)
+    return with_step_url(step)
 
 
 @app.delete("/api/steps/{step_id}", dependencies=[Depends(auth)])
@@ -260,10 +307,9 @@ async def _run_polish(g: dict, job: dict):
         new_texts = []
         for i, s in enumerate(steps):
             img = None
-            if s["has_shot"]:
-                p = db.shot_path(s["id"], True)
-                p = p if (s["highlight"] and p.exists()) else db.shot_path(s["id"])
-                img = p.read_bytes() if p.exists() else None
+            f = images.served_file(s)
+            if f:
+                img = f.read_bytes()
             res = await ai.polish_step(s, new_texts[-1] if new_texts else "",
                                        steps[i + 1]["text"] if i + 1 < len(steps) else "", img)
             db.update_step(s["id"], res)
@@ -324,14 +370,7 @@ def _public(share_id: str) -> dict:
     return g
 
 
-def _img_file(step: dict) -> Path | None:
-    if not step["has_shot"]:
-        return None
-    a = db.shot_path(step["id"], True)
-    if step["highlight"] and a.exists():
-        return a
-    p = db.shot_path(step["id"])
-    return p if p.exists() else None
+_img_file = images.served_file
 
 
 ACTIONS = ('<button onclick="print()">Save as PDF</button>'

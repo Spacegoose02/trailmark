@@ -14,7 +14,7 @@ import time
 
 import httpx
 
-from . import db
+from . import db, images
 
 URL = os.environ.get("RACKY_URL", "").rstrip("/")
 TOKEN = os.environ.get("RACKY_TOKEN", "").strip()
@@ -64,16 +64,6 @@ async def _notebook(c: httpx.AsyncClient) -> dict:
 
 def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60] or "guide"
-
-
-def _img_file(step: dict):
-    if not step["has_shot"]:
-        return None
-    a = db.shot_path(step["id"], True)
-    if step["highlight"] and a.exists():
-        return a
-    p = db.shot_path(step["id"])
-    return p if p.exists() else None
 
 
 def to_markdown(g: dict, images: dict, edit_url: str) -> str:
@@ -129,26 +119,26 @@ async def publish(guide_id: str, public_url: str = "", force: bool = False) -> d
 
             # Upload only screenshots that changed since the last publish.
             old = json.loads(g.get("racky_images") or "{}")
-            images, stale = {}, []
+            uploaded, stale = {}, []
             for i, s in enumerate(g["steps"], 1):
-                f = _img_file(s)
+                f = images.served_file(s)
                 if not f:
                     continue
                 data = f.read_bytes()
                 digest = hashlib.sha1(data).hexdigest()
                 prev = old.get(s["id"])
                 if prev and prev["hash"] == digest:
-                    images[s["id"]] = prev
+                    uploaded[s["id"]] = prev
                     continue
                 att = await _check(await c.post(f"/notes/{note['id']}/attachments",
                                                 params={"filename": f"step-{i:02d}.jpg"}, content=data,
                                                 headers={"Content-Type": "image/jpeg"}))
-                images[s["id"]] = {"id": att["id"], "hash": digest}
+                uploaded[s["id"]] = {"id": att["id"], "hash": digest}
                 if prev:
                     stale.append(prev["id"])
-            stale += [v["id"] for k, v in old.items() if k not in images]
+            stale += [v["id"] for k, v in old.items() if k not in uploaded]
 
-            content = to_markdown(g, images, edit_url)
+            content = to_markdown(g, uploaded, edit_url)
             res = await _check(await c.patch(f"/notes/{note['id']}", json={
                 "title": g["title"], "content": content, "kind": "guide"}))
             note = res.get("note", res)
@@ -159,7 +149,7 @@ async def publish(guide_id: str, public_url: str = "", force: bool = False) -> d
         # Public notebooks are doc sites: the page lives at /<notebook>/<note>.
         public = f"{URL}/{nb['slug']}/{note['slug']}" if nb.get("visibility") == "public" else None
         db.set_racky(guide_id, note_id=note["id"], version=note["version"], synced_at=snapshot, url=url,
-                     public_url=public, error=None, images=json.dumps(images))
+                     public_url=public, error=None, images=json.dumps(uploaded))
         return state(guide_id)
     except RackyError as e:
         db.set_racky(guide_id, error=str(e), synced_at=snapshot)

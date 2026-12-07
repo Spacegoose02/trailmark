@@ -2,6 +2,28 @@
 
 What was built, why, and what broke along the way. Newest first.
 
+## 2026-12-07 (evening): blur, written steps, Racky fix
+
+**Blur private information.** New **Blur area** mode in the editor: drag boxes over a screenshot. Boxes are stored
+as fractions of the image and applied on the server (pixelate, then Gaussian blur) into a separate `.r.jpg`; the
+highlighted `.a.jpg` is rebuilt from that. All outputs (share page, exports, AI polish, Racky) go through one
+function, `images.served_file`, which never falls back to the original once a step has blur boxes; a test checks
+that even when the derived files are missing. Verified end to end: the blurred picture is what reached Racky.
+
+**Written steps and replacement pictures.** **+ Step below** inserts a step you write yourself (positions are
+fractional, so inserting doesn't renumber everything); **Replace picture / Add picture** uploads any image.
+
+**Drag to reorder** now starts only from the step number. Before, dragging on the screenshot to draw a blur box
+would have picked up the whole step.
+
+**Racky fix (branch on the Racky repo).** Racky's public doc pages add `# <title>` to notes that don't start with a
+heading, and they put it *in front of* the front matter, which then rendered as plain text. Fixed by adding the
+heading after the front matter (`withTitleHeading` in `web/src/props.ts`), with tests; Racky's full suite (138
+tests) and typecheck pass. Branch: `fix/public-page-front-matter`, not merged.
+
+Also fixed while refactoring: in the Racky publisher, a local variable named `images` hid the new `images` module.
+The existing Racky tests caught it straight away.
+
 ## 2026-12-07 (afternoon): docs, Racky, hardening
 
 **Racky integration.** Read Racky's `docs/API.md` (v0.23.0) and built publishing against it: a guide becomes a

@@ -302,3 +302,70 @@ def test_racky_sync_queue(client, app_env, fake_racky, monkeypatch):
     client.patch(f"/api/steps/{s['id']}", json={"text": "Press **Enter**"}, headers=H)
     assert db.guides_needing_sync(-60) == [g["id"]]   # edited, and quiet long enough
     assert db.guides_needing_sync(3600) == []         # still being edited
+
+
+# ---------------- Blur, replace, manual steps ----------------
+
+def noisy_jpeg(w=800, h=500):
+    import random
+    img = Image.new("RGB", (w, h))
+    img.putdata([(random.randrange(256), random.randrange(256), random.randrange(256)) for _ in range(w * h)])
+    b = io.BytesIO()
+    img.save(b, "JPEG", quality=95)
+    return b.getvalue()
+
+
+def test_blur_area_is_applied_everywhere(client, app_env):
+    db = app_env[1]
+    from app import images
+    g = new_guide(client)
+    r = client.post(f"/api/guides/{g['id']}/steps", headers=H,
+                    data={"event": json.dumps({"kind": "click", "target": FIELD, "click_x": 700, "click_y": 450,
+                                               "vw": 800, "vh": 500})},
+                    files={"screenshot": ("s.jpg", noisy_jpeg(), "image/jpeg")})
+    step = r.json()["step"]
+    box = {"x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5}
+    out = client.patch(f"/api/steps/{step['id']}", json={"redactions": [box]}, headers=H).json()
+    assert out["redactions"] == [box]
+    step = db.get_step(step["id"])
+
+    def spread(path, region):
+        im = Image.open(path).convert("L").crop(region)
+        lo, hi = im.getextrema()
+        return sum(abs(a - b) for a, b in zip(im.getdata(), list(im.getdata())[1:])) / (im.width * im.height)
+
+    blurred = (40, 40, 360, 210)   # inside the box, away from the highlight
+    assert spread(db.shot_path(step["id"]), blurred) > 40          # original is noisy
+    for highlight in (True, False):
+        client.patch(f"/api/steps/{step['id']}", json={"highlight": highlight}, headers=H)
+        f = images.served_file(db.get_step(step["id"]))
+        assert f != db.shot_path(step["id"])
+        assert spread(f, blurred) < 10                            # served copy is smoothed
+
+    # If the derived file is missing, the original is never served instead.
+    for p in (images.redacted_path(step["id"]), db.shot_path(step["id"], True)):
+        p.unlink()
+    assert images.served_file(db.get_step(step["id"])) is None
+
+    client.patch(f"/api/steps/{step['id']}", json={"redactions": []}, headers=H)
+    assert not images.redacted_path(step["id"]).exists()
+
+
+def test_replace_screenshot_and_manual_steps(client, app_env):
+    db = app_env[1]
+    g = new_guide(client)
+    a = add(client, g["id"], {"kind": "click", "target": FIELD, "click_x": 200, "click_y": 120, "vw": 800, "vh": 500})["step"]
+    c = add(client, g["id"], {"kind": "key", "value": "Enter"}, shot=False)["step"]
+    png = io.BytesIO()
+    Image.new("RGB", (300, 200), "red").save(png, "PNG")
+    r = client.put(f"/api/steps/{c['id']}/screenshot", files={"screenshot": ("x.png", png.getvalue(), "image/png")}, headers=H)
+    assert r.status_code == 200 and r.json()["has_shot"] and r.json()["click_x"] is None
+    assert Image.open(db.shot_path(c["id"])).size == (300, 200)
+    bad = client.put(f"/api/steps/{c['id']}/screenshot", files={"screenshot": ("x.txt", b"nope", "text/plain")}, headers=H)
+    assert bad.status_code == 400
+
+    m = client.post(f"/api/guides/{g['id']}/steps/manual", json={"text": "Wait for the green tick", "after": a["id"]}, headers=H).json()
+    end = client.post(f"/api/guides/{g['id']}/steps/manual", json={}, headers=H).json()
+    steps = client.get(f"/api/guides/{g['id']}", headers=H).json()["steps"]
+    assert [s["id"] for s in steps] == [a["id"], m["id"], c["id"], end["id"]]
+    assert steps[1]["text"] == "Wait for the green tick" and steps[1]["image_url"] is None
