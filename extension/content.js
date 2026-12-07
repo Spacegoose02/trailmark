@@ -64,9 +64,17 @@
     };
   }
 
+  // Events from one user action (e.g. finishing typing + the click that left the field) are sent together,
+  // so they share one screenshot. Chrome allows only ~2 screenshots a second.
+  let batch = [];
   const send = (ev) => {
     ev.vw = window.innerWidth; ev.vh = window.innerHeight; ev.url = location.href; ev.page_title = document.title;
-    try { chrome.runtime.sendMessage({ type: 'tm:event', ev }); } catch { /* extension reloaded */ }
+    batch.push(ev);
+    if (batch.length > 1) return;
+    queueMicrotask(() => {
+      const evs = batch; batch = [];
+      try { chrome.runtime.sendMessage({ type: 'tm:events', evs }); } catch { /* extension reloaded */ }
+    });
   };
 
   // Typing is buffered per field and sent when you leave it, press Enter, or click elsewhere.
@@ -94,14 +102,17 @@
   }, true);
 
   document.addEventListener('change', (e) => {
-    if (!recording || !e.isTrusted) return;
+    if (!recording) return;
     const el = e.target;
     if (el.tagName === 'SELECT') {
       const r = el.getBoundingClientRect();
       send({ kind: 'select', target: targetInfo(el), value: clean(el.selectedOptions[0]?.text || el.value),
         click_x: r.left + r.width / 2, click_y: r.top + r.height / 2 });
-    } else if (el === pending) flush();
+    } else if (el === pending && !/^(date|time|datetime-local|month|week)$/.test(el.type)) flush();
+    // Date and time inputs fire "change" for every segment typed; they flush when you leave the field.
   }, true);
+
+  document.addEventListener('focusout', (e) => { if (recording && e.target === pending) flush(); }, true);
 
   document.addEventListener('keydown', (e) => {
     if (recording && e.key === 'Enter' && pending && pending.tagName !== 'TEXTAREA') flush(true);

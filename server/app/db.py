@@ -42,10 +42,46 @@ CREATE INDEX IF NOT EXISTS steps_guide ON steps(guide_id, position);
 """
 
 
+MIGRATIONS = [
+    # Racky publishing: which note this guide became, its version when we last wrote it, uploaded images.
+    "ALTER TABLE guides ADD COLUMN racky_note_id TEXT",
+    "ALTER TABLE guides ADD COLUMN racky_version INTEGER",
+    "ALTER TABLE guides ADD COLUMN racky_synced_at REAL",
+    "ALTER TABLE guides ADD COLUMN racky_url TEXT",
+    "ALTER TABLE guides ADD COLUMN racky_error TEXT",
+    "ALTER TABLE guides ADD COLUMN racky_images TEXT NOT NULL DEFAULT '{}'",
+    "ALTER TABLE guides ADD COLUMN racky_public_url TEXT",
+]
+
+
 def init():
     SHOTS_DIR.mkdir(parents=True, exist_ok=True)
     with conn() as c:
         c.executescript(SCHEMA)
+        c.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        row = c.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
+        done = int(row[0]) if row else 0
+        for i, sql in enumerate(MIGRATIONS[done:], start=done):
+            c.execute(sql)
+        c.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(len(MIGRATIONS)),))
+
+
+def set_racky(guide_id: str, **fields):
+    """Store Racky sync state without touching updated_at (so syncing doesn't trigger another sync)."""
+    if not fields:
+        return
+    with conn() as c:
+        c.execute(f"UPDATE guides SET {', '.join(f'racky_{k}=?' for k in fields)} WHERE id=?",
+                  (*fields.values(), guide_id))
+
+
+def guides_needing_sync(quiet_for: float) -> list[str]:
+    """Published guides edited since their last sync, and not edited in the last `quiet_for` seconds."""
+    with conn() as c:
+        rows = c.execute("""SELECT id FROM guides WHERE racky_note_id IS NOT NULL
+                            AND updated_at > COALESCE(racky_synced_at, 0) AND updated_at < ?""",
+                         (time.time() - quiet_for,)).fetchall()
+    return [r[0] for r in rows]
 
 
 @contextmanager
@@ -85,7 +121,8 @@ def create_guide(title: str, start_url: str = "") -> dict:
     g = dict(id=new_id(), share_id=secrets.token_urlsafe(9), title=title or "Untitled guide",
              description="", start_url=start_url, created_at=now, updated_at=now)
     with conn() as c:
-        c.execute("INSERT INTO guides VALUES (:id,:share_id,:title,:description,:start_url,:created_at,:updated_at)", g)
+        c.execute("""INSERT INTO guides (id, share_id, title, description, start_url, created_at, updated_at)
+                     VALUES (:id,:share_id,:title,:description,:start_url,:created_at,:updated_at)""", g)
     return g
 
 
@@ -159,8 +196,7 @@ def add_step(guide_id: str, s: dict) -> dict:
                    target=json.dumps(s.get("target") or {}), click_x=s.get("click_x"), click_y=s.get("click_y"),
                    vw=s.get("vw"), vh=s.get("vh"), url=s.get("url", ""), page_title=s.get("page_title", ""),
                    has_shot=int(s.get("has_shot", False)), created_at=time.time())
-        c.execute("""INSERT INTO steps VALUES (:id,:guide_id,:position,:kind,:text,:tip,:highlight,:target,
-                     :click_x,:click_y,:vw,:vh,:url,:page_title,:has_shot,:created_at)""", row)
+        c.execute(f"INSERT INTO steps ({', '.join(row)}) VALUES ({', '.join(':' + k for k in row)})", row)
         touch(c, guide_id)
     return get_step(row["id"])
 

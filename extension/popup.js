@@ -8,7 +8,7 @@ async function render() {
   if (r) {
     $('busy').classList.toggle('paused', !!r.paused);
     $('rtitle').textContent = r.paused ? `Paused: ${r.title}` : r.title;
-    $('count').textContent = `${r.steps || 0} steps captured${r.failed ? `, ${r.failed} failed to upload` : ''}`;
+    $('count').textContent = `${r.steps || 0} actions captured${r.failed ? `, ${r.failed} failed to upload` : ''}`;
     $('pause').textContent = r.paused ? 'Resume' : 'Pause';
   } else $('title').focus();
 }

@@ -38,19 +38,30 @@ async function upload(guideId, ev, dataUrl) {
   if (rec) await setRec({ ...rec, failed: (rec.failed || 0) + 1 });
 }
 
-// Events are processed strictly in order so steps stay in sequence.
+// Screenshots are taken right away (in order, rate-limited); uploads follow in their own queue so a
+// slow network never delays the next screenshot. Both queues keep steps in sequence.
+let shots = Promise.resolve();
 let chain = Promise.resolve();
 const enqueue = (fn) => (chain = chain.then(fn).catch((e) => console.error(e)));
 
-async function handleEvent(ev, tab) {
-  const rec = await getRec();
-  if (!rec || rec.paused) return;
-  const s = await settings();
-  if (!s.record_typed_values) delete ev.value;
-  const shot = tab ? await capture(tab.windowId) : null;
-  await upload(rec.guideId, ev, shot);
-  await setRec({ ...(await getRec()), steps: ((await getRec())?.steps || 0) + 1 });
-  updateBadge();
+function handleEvents(evs, tab) {
+  const shot = (shots = shots.then(async () => {
+    const rec = await getRec();
+    if (!rec || rec.paused) return { skip: true };
+    return { rec, dataUrl: tab ? await capture(tab.windowId) : null };
+  }).catch((e) => { console.error(e); return { skip: true }; }));
+  return enqueue(async () => {
+    const { skip, rec, dataUrl } = await shot;
+    if (skip) return;
+    const s = await settings();
+    for (const ev of evs) {
+      if (!s.record_typed_values) delete ev.value;
+      await upload(rec.guideId, ev, dataUrl);
+    }
+    const now = await getRec();
+    if (now) await setRec({ ...now, steps: (now.steps || 0) + evs.length });
+    updateBadge();
+  });
 }
 
 async function ensureContentScript(tabId) {
@@ -66,14 +77,14 @@ async function start(title) {
   await setRec({ guideId: guide.id, title: guide.title, paused: false, steps: 0, failed: 0 });
   if (tab?.id) await ensureContentScript(tab.id);
   if (tab && /^https?:/.test(tab.url || '')) {
-    enqueue(() => handleEvent({ kind: 'navigate', url: tab.url, page_title: tab.title, target: {} }, tab));
+    handleEvents([{ kind: 'navigate', url: tab.url, page_title: tab.title, target: {} }], tab);
   }
   updateBadge();
   return guide;
 }
 
 async function stop() {
-  await chain; // let queued uploads finish
+  await shots; await chain; // let queued screenshots and uploads finish
   const rec = await getRec();
   await setRec(null);
   updateBadge();
@@ -91,7 +102,7 @@ async function updateBadge() {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (msg.type === 'tm:event') { enqueue(() => handleEvent(msg.ev, sender.tab)); return; }
+  if (msg.type === 'tm:events') { handleEvents(msg.evs, sender.tab); return; }
   const run = {
     'tm:start': () => start(msg.title),
     'tm:stop': () => stop(),

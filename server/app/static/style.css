@@ -42,9 +42,18 @@ h1{font-size:26px;margin:0 0 4px}
 .step .row button{font-size:13px;padding:4px 10px}
 .step .row .spacer{flex:1}
 .share{display:flex;gap:6px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 4px 4px 12px;font-size:13px}
-.share code{color:var(--muted);max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.share code{color:var(--muted);max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .progress{height:4px;background:var(--line);border-radius:4px;overflow:hidden;width:140px}
 .progress div{height:100%;background:var(--accent);transition:width .3s}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;display:flex;gap:12px;align-items:center;z-index:9}
 #toast button{background:transparent;color:#fff;border-color:#ffffff55}
 #toast[hidden],[hidden]{display:none!important}
+.crumbs{display:flex;justify-content:space-between;align-items:center}
+.crumbs .danger{font-size:13px}
+.racky{display:flex;gap:10px;align-items:center;margin:-8px 0 20px;font-size:13px}
+.racky:empty{display:none}
+.racky-label{font-weight:600}
+.racky a{color:var(--accent)}
+.racky-status{color:var(--muted)}
+.racky-status.err{color:#b42318}
+.racky button{font-size:13px;padding:4px 10px}

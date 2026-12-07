@@ -9,6 +9,7 @@ import secrets
 import time
 import uuid
 import zipfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -17,7 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, db
+from . import ai, db, racky
 from .annotate import annotate
 from .describe import describe
 from .render import render_guide, render_markdown
@@ -27,12 +28,20 @@ PUBLIC_URL = os.environ.get("TRAILMARK_PUBLIC_URL", "").rstrip("/")
 MERGE_WINDOW = 180  # seconds: typing into a field you just clicked becomes one step
 STATIC = Path(__file__).parent / "static"
 
-app = FastAPI(title="Trailmark", docs_url="/api/docs", openapi_url="/api/openapi.json")
+@asynccontextmanager
+async def lifespan(_app):
+    _startup()
+    task = asyncio.create_task(racky.sync_loop(PUBLIC_URL)) if racky.enabled() else None
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title="Trailmark", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
 # Recorders (extension, Windows app) call the API from other origins; auth is by bearer token.
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
-@app.on_event("startup")
 def _startup():
     global TOKEN
     db.init()
@@ -58,6 +67,9 @@ def share_url(g: dict) -> str:
 def with_urls(g: dict) -> dict:
     g = dict(g)
     g["share_url"] = share_url(g)
+    g["racky"] = racky.state(g["id"]) if g.get("racky_note_id") or g.get("racky_error") else None
+    for k in [k for k in g if k.startswith("racky_")]:
+        g.pop(k)
     for s in g.get("steps", []):
         s["image_url"] = f"/g/{g['share_id']}/img/{s['id']}.jpg?v={int(s['created_at'])}" if s["has_shot"] else None
     return g
@@ -88,6 +100,7 @@ def list_guides():
     out = []
     for g in db.list_guides():
         g["share_url"] = share_url(g)
+        g["racky_published"] = bool(g.get("racky_note_id"))
         g["cover_url"] = f"/g/{g['share_id']}/img/{g['cover_step']}.jpg" if g.get("cover_step") else None
         out.append(g)
     return out
@@ -146,7 +159,9 @@ async def add_step(guide_id: str, event: str = Form(...), screenshot: UploadFile
 
     last = db.last_step(guide_id)
     sel = (ev.get("target") or {}).get("selector")
-    if (ev["kind"] in ("type", "select") and last and last["kind"] == "click" and sel
+    # Merge into the previous step when it was the same field: "click the field" + "type into it", or
+    # repeated change events while typing (date pickers fire one per segment).
+    if (ev["kind"] in ("type", "select") and last and last["kind"] in ("click", "type", "select") and sel
             and last["target"].get("selector") == sel and time.time() - last["created_at"] < MERGE_WINDOW):
         # Merge "click the field" + "type into it" into one step, keeping the click position.
         fields.update(click_x=fields["click_x"] if fields["click_x"] is not None else last["click_x"],
@@ -269,6 +284,35 @@ def get_job(job_id: str):
     if job_id not in JOBS:
         raise HTTPException(404, "Job not found")
     return JOBS[job_id]
+
+
+# ---------- Racky (notes and doc sites) ----------
+
+@app.get("/api/integrations", dependencies=[Depends(auth)])
+def integrations():
+    return {"racky": racky.info(), "ai": ai.info()}
+
+
+class PublishIn(BaseModel):
+    force: bool = False
+
+
+@app.post("/api/guides/{guide_id}/racky", dependencies=[Depends(auth)])
+async def racky_publish(guide_id: str, body: PublishIn = PublishIn()):
+    must_guide(guide_id)
+    try:
+        return await racky.publish(guide_id, PUBLIC_URL, force=body.force)
+    except racky.RackyError as e:
+        if str(e) == "edited_in_racky":
+            raise HTTPException(409, "This guide's note was edited in Racky since Trailmark last published it.")
+        raise HTTPException(502, str(e))
+
+
+@app.delete("/api/guides/{guide_id}/racky", dependencies=[Depends(auth)])
+async def racky_unlink(guide_id: str):
+    must_guide(guide_id)
+    await racky.unlink(guide_id)
+    return {"ok": True}
 
 
 # ---------- Public guide pages (anyone with the link) ----------

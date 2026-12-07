@@ -70,7 +70,8 @@ async function showList() {
 
 async function showGuide(id) {
   let g = await api(`/api/guides/${id}`);
-  const ai = await api('/api/ai').catch(() => ({ provider: 'none' }));
+  const integ = await api('/api/integrations').catch(() => ({ ai: { provider: 'none' }, racky: { enabled: false } }));
+  const ai = integ.ai;
   const saveGuide = debounce((fields) => api(`/api/guides/${id}`, { method: 'PATCH', body: fields }));
 
   const title = h('input', { class: 'title-in', value: g.title, oninput: (e) => saveGuide({ title: e.target.value }) });
@@ -101,6 +102,35 @@ async function showGuide(id) {
       toast(`AI polish failed: ${e.message}`);
       polishBtn.disabled = false; polishBtn.textContent = '✨ Polish with AI'; progress.hidden = true;
     }
+  }
+
+  // Racky: publish the guide as a note (and doc-site page); later edits sync automatically.
+  const rackyBox = h('div', { class: 'racky' });
+  function renderRacky() {
+    if (!integ.racky.enabled) return rackyBox.replaceChildren();
+    const r = g.racky;
+    const publish = async (force = false) => {
+      btn.disabled = true; btn.textContent = 'Publishing…';
+      try {
+        g.racky = await api(`/api/guides/${id}/racky`, { method: 'POST', body: { force } });
+        toast('Published to Racky');
+      } catch (e) {
+        if (/edited in Racky/.test(e.message) && confirm(`${e.message}\n\nOverwrite it with this version? Racky keeps the old one in its history.`)) return publish(true);
+        toast(`Racky: ${e.message}`);
+        g = await api(`/api/guides/${id}`);
+      }
+      renderRacky();
+    };
+    const btn = h('button', { onclick: () => publish() }, r?.note_id ? 'Publish now' : 'Publish to Racky');
+    const status = !r?.note_id ? null
+      : r.error ? h('span', { class: 'racky-status err', title: r.error }, /edited_in_racky/.test(r.error) ? 'Edited in Racky, sync paused' : 'Last sync failed')
+      : h('span', { class: 'racky-status' }, r.pending ? 'Changes sync shortly' : 'In sync');
+    rackyBox.replaceChildren(h('span', { class: 'racky-label' }, '🦝 Racky'),
+      r?.url ? h('a', { href: r.url, target: '_blank' }, 'Open note') : null,
+      r?.public_url ? h('a', { href: r.public_url, target: '_blank' }, 'Doc site page') : null, status, btn,
+      r?.note_id ? h('button', { class: 'ghost', title: 'Stop syncing. The note stays in Racky.', onclick: async () => {
+        await api(`/api/guides/${id}/racky`, { method: 'DELETE' }); g.racky = null; renderRacky();
+      } }, 'Unlink') : null);
   }
 
   const copyLink = () => navigator.clipboard.writeText(absolute(g.share_url)).then(() => toast('Link copied'));
@@ -156,8 +186,12 @@ async function showGuide(id) {
     return card;
   }
 
+  const delGuide = h('button', { class: 'danger ghost', onclick: async () => {
+    if (!confirm(`Delete "${g.title}" and all its screenshots? This can't be undone.`)) return;
+    await api(`/api/guides/${id}`, { method: 'DELETE' }); location.hash = '#/';
+  } }, 'Delete guide');
   view.replaceChildren(
-    h('a', { href: '#/', class: 'muted', style: 'text-decoration:none' }, '← All guides'),
+    h('div', { class: 'crumbs' }, h('a', { href: '#/', class: 'muted', style: 'text-decoration:none' }, '← All guides'), delGuide),
     title, desc,
     h('div', { class: 'toolbar' },
       polishBtn, progress,
@@ -166,12 +200,10 @@ async function showGuide(id) {
       h('button', { onclick: () => window.open(g.share_url, '_blank') }, 'View'),
       h('button', { onclick: () => window.open(`${g.share_url}?print=1`, '_blank') }, 'PDF'),
       h('button', { onclick: () => (location.href = `${g.share_url}/export.html`) }, 'HTML'),
-      h('button', { onclick: () => (location.href = `${g.share_url}/export.md.zip`) }, 'Markdown'),
-      h('button', { class: 'danger', onclick: async () => {
-        if (!confirm(`Delete "${g.title}" and all its screenshots? This can't be undone.`)) return;
-        await api(`/api/guides/${id}`, { method: 'DELETE' }); location.hash = '#/';
-      } }, 'Delete')),
+      h('button', { onclick: () => (location.href = `${g.share_url}/export.md.zip`) }, 'Markdown')),
+    rackyBox,
     g.steps.length ? list : h('div', { class: 'empty' }, 'No steps recorded yet.'));
+  renderRacky();
   render();
 }
 
