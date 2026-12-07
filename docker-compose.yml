@@ -1,0 +1,72 @@
+# Trailmark: guide server + Ollama on an NVIDIA GPU.
+#   docker compose up -d --build
+# Works as a CasaOS custom app (it shows up in the CasaOS dashboard once started).
+name: trailmark
+
+services:
+  trailmark:
+    build: ./server
+    image: trailmark-server:latest
+    container_name: trailmark
+    restart: unless-stopped
+    ports:
+      - "${TRAILMARK_PORT:-8080}:8080"
+    environment:
+      # Leave empty to auto-generate one on first start (see `docker logs trailmark`
+      # or /DATA/AppData/trailmark/data/token.txt).
+      TRAILMARK_TOKEN: "${TRAILMARK_TOKEN:-}"
+      # Full address people use to open guides, e.g. https://guides.example.com (used in share links).
+      TRAILMARK_PUBLIC_URL: "${TRAILMARK_PUBLIC_URL:-}"
+      TRAILMARK_AI: "${TRAILMARK_AI:-ollama}"            # ollama | claude | none
+      OLLAMA_URL: "http://ollama:11434"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-gemma4:e4b}"
+      TRAILMARK_AI_VISION: "${TRAILMARK_AI_VISION:-true}"  # send screenshots to the model
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      CLAUDE_MODEL: "${CLAUDE_MODEL:-claude-sonnet-5-5}"
+    volumes:
+      - /DATA/AppData/trailmark/data:/data
+    depends_on:
+      - ollama
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: trailmark-ollama
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: "10m"
+      OLLAMA_NUM_PARALLEL: "1"
+    volumes:
+      - /DATA/AppData/trailmark/ollama:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # One-shot: downloads the model the first time (and after you change OLLAMA_MODEL).
+  ollama-pull:
+    image: ollama/ollama:latest
+    container_name: trailmark-ollama-pull
+    restart: "no"
+    environment:
+      OLLAMA_HOST: "http://ollama:11434"
+    entrypoint: ["/bin/sh", "-c", "sleep 5 && ollama pull ${OLLAMA_MODEL:-gemma4:e4b}"]
+    depends_on:
+      - ollama
+
+x-casaos:
+  architectures: [amd64]
+  main: trailmark
+  author: Spacegoose02
+  category: Productivity
+  title:
+    en_us: Trailmark
+  tagline:
+    en_us: Record a task once, get a step-by-step guide with screenshots
+  description:
+    en_us: Self-hosted guide recorder. The Windows app and browser extension record clicks and typing; a local AI model on your GPU writes the steps.
+  port_map: "${TRAILMARK_PORT:-8080}"
+  scheme: http
+  index: /app/

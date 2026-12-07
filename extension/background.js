@@ -1,0 +1,114 @@
+// Trailmark background worker: owns the recording, takes screenshots, uploads steps to the server.
+const DEFAULTS = { server_url: 'http://localhost:8080', token: '', record_typed_values: true };
+const settings = async () => ({ ...DEFAULTS, ...(await chrome.storage.sync.get(Object.keys(DEFAULTS))) });
+const getRec = async () => (await chrome.storage.local.get('recording')).recording || null;
+const setRec = (recording) => chrome.storage.local.set({ recording });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function api(path, opts = {}) {
+  const s = await settings();
+  const res = await fetch(s.server_url.replace(/\/$/, '') + path, {
+    ...opts, headers: { Authorization: `Bearer ${s.token}`, ...(opts.headers || {}) },
+  });
+  if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 200)}`);
+  return res.json();
+}
+
+// Chrome allows ~2 captureVisibleTab calls per second.
+let lastCapture = 0;
+async function capture(windowId) {
+  const wait = lastCapture + 550 - Date.now();
+  if (wait > 0) await sleep(wait);
+  for (let i = 0; i < 2; i++) {
+    try { lastCapture = Date.now(); return await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 85 }); }
+    catch (e) { await sleep(600); if (i) console.warn('capture failed', e); }
+  }
+  return null;
+}
+
+async function upload(guideId, ev, dataUrl) {
+  const form = new FormData();
+  form.append('event', JSON.stringify(ev));
+  if (dataUrl) form.append('screenshot', await (await fetch(dataUrl)).blob(), 'shot.jpg');
+  for (let i = 0; i < 4; i++) {
+    try { return await api(`/api/guides/${guideId}/steps`, { method: 'POST', body: form }); }
+    catch (e) { console.warn('upload failed', e); await sleep(1500 * (i + 1)); }
+  }
+  const rec = await getRec();
+  if (rec) await setRec({ ...rec, failed: (rec.failed || 0) + 1 });
+}
+
+// Events are processed strictly in order so steps stay in sequence.
+let chain = Promise.resolve();
+const enqueue = (fn) => (chain = chain.then(fn).catch((e) => console.error(e)));
+
+async function handleEvent(ev, tab) {
+  const rec = await getRec();
+  if (!rec || rec.paused) return;
+  const s = await settings();
+  if (!s.record_typed_values) delete ev.value;
+  const shot = tab ? await capture(tab.windowId) : null;
+  await upload(rec.guideId, ev, shot);
+  await setRec({ ...(await getRec()), steps: ((await getRec())?.steps || 0) + 1 });
+  updateBadge();
+}
+
+async function ensureContentScript(tabId) {
+  try { await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] }); } catch { /* chrome:// pages etc. */ }
+}
+
+async function start(title) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const guide = await api('/api/guides', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, start_url: tab?.url || '' }),
+  });
+  await setRec({ guideId: guide.id, title: guide.title, paused: false, steps: 0, failed: 0 });
+  if (tab?.id) await ensureContentScript(tab.id);
+  if (tab && /^https?:/.test(tab.url || '')) {
+    enqueue(() => handleEvent({ kind: 'navigate', url: tab.url, page_title: tab.title, target: {} }, tab));
+  }
+  updateBadge();
+  return guide;
+}
+
+async function stop() {
+  await chain; // let queued uploads finish
+  const rec = await getRec();
+  await setRec(null);
+  updateBadge();
+  if (rec) {
+    const s = await settings();
+    chrome.tabs.create({ url: `${s.server_url.replace(/\/$/, '')}/app/#/guide/${rec.guideId}` });
+  }
+  return rec;
+}
+
+async function updateBadge() {
+  const rec = await getRec();
+  await chrome.action.setBadgeText({ text: rec ? (rec.paused ? '❚❚' : 'REC') : '' });
+  await chrome.action.setBadgeBackgroundColor({ color: rec?.paused ? '#667085' : '#d92d20' });
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg.type === 'tm:event') { enqueue(() => handleEvent(msg.ev, sender.tab)); return; }
+  const run = {
+    'tm:start': () => start(msg.title),
+    'tm:stop': () => stop(),
+    'tm:pause': async () => { const r = await getRec(); if (r) await setRec({ ...r, paused: !r.paused }); updateBadge(); return getRec(); },
+    'tm:ping': () => api('/api/ping'),
+  }[msg.type];
+  if (!run) return;
+  run().then((data) => reply({ ok: true, data }), (e) => reply({ ok: false, error: String(e.message || e) }));
+  return true;
+});
+
+chrome.commands.onCommand.addListener(async (cmd) => {
+  if (cmd !== 'toggle-recording') return;
+  if (await getRec()) stop(); else start('').catch((e) => console.error(e));
+});
+
+// Keep the content script alive in tabs that were open before install, and on new pages during a recording.
+chrome.tabs.onActivated.addListener(async ({ tabId }) => { if (await getRec()) ensureContentScript(tabId); });
+chrome.runtime.onStartup.addListener(updateBadge);
+chrome.runtime.onInstalled.addListener(({ reason }) => { updateBadge(); if (reason === 'install') chrome.runtime.openOptionsPage(); });

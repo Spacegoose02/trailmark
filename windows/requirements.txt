@@ -1,0 +1,6 @@
+pynput==1.8.*
+mss==10.*
+uiautomation==2.0.*
+pystray==0.19.*
+pillow==11.*
+requests==2.32.*

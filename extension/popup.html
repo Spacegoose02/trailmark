@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="ui.css"></head>
+<body><div class="pop">
+  <div class="head"><img src="icons/icon32.png" alt="">Trailmark</div>
+  <div id="idle" hidden>
+    <input id="title" type="text" placeholder="What task are you recording?">
+    <button id="start" class="primary">Start recording</button>
+    <p class="muted">Shortcut: Alt+Shift+R starts and stops. <a href="#" id="library">Open guide library</a> · <a href="#" id="opts">Settings</a></p>
+  </div>
+  <div id="busy" hidden>
+    <div class="rec"><span class="dot"></span><strong id="rtitle"></strong></div>
+    <p class="muted" id="count"></p>
+    <div class="row"><button id="pause">Pause</button><button id="stop" class="primary">Stop &amp; edit</button></div>
+  </div>
+  <div id="err" class="err" hidden></div>
+</div><script src="popup.js"></script></body></html>

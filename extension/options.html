@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Trailmark settings</title><link rel="stylesheet" href="ui.css"></head>
+<body><div class="opt">
+  <div class="head"><img src="icons/icon32.png" alt="">Trailmark settings</div>
+  <label for="url">Server URL</label>
+  <input id="url" type="url" placeholder="http://your-server:8080">
+  <label for="token">Access token</label>
+  <input id="token" type="password" placeholder="The TRAILMARK_TOKEN from your server">
+  <p><label><input id="typed" type="checkbox"> Include what I type in step text</label><br>
+  <span class="muted">Passwords are never recorded.</span></p>
+  <div class="row"><button id="test">Test connection</button><button id="save" class="primary">Save</button></div>
+  <p id="msg" class="muted"></p>
+</div><script src="options.js"></script></body></html>
