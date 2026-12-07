@@ -19,7 +19,7 @@ would have picked up the whole step.
 **Racky fix (branch on the Racky repo).** Racky's public doc pages add `# <title>` to notes that don't start with a
 heading, and they put it *in front of* the front matter, which then rendered as plain text. Fixed by adding the
 heading after the front matter (`withTitleHeading` in `web/src/props.ts`), with tests; Racky's full suite (138
-tests) and typecheck pass. Branch: `fix/public-page-front-matter`, not merged.
+tests) and typecheck pass. Merged into Racky `main` as `5ff904a` (fast-forward) on request.
 
 Also fixed while refactoring: in the Racky publisher, a local variable named `images` hid the new `images` module.
 The existing Racky tests caught it straight away.
