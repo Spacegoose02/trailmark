@@ -29,6 +29,9 @@ docker compose up -d --build
 docker logs trailmark        # prints your access token on first start
 ```
 
+On [SGIU Procyon](https://github.com/Spacegoose02/procyon), install Trailmark from the App Store instead. It uses the
+prebuilt image `ghcr.io/spacegoose02/trailmark`, which is published from `main`.
+
 Open `http://<server-ip>:8080/`, sign in with the token, then install a recorder:
 - **Windows:** download `Trailmark.exe` from Actions → *Build Windows recorder* → Artifacts ([details](docs/windows-app.md)).
 - **Chrome/Edge:** load the `extension/` folder unpacked ([details](docs/extension.md)).
