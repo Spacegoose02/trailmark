@@ -7,13 +7,18 @@ For web apps the extension gives the cleanest steps: it reads the exact button, 
 1. Get the code (`git clone` or **Code → Download ZIP** on GitHub).
 2. Open `chrome://extensions` (Edge: `edge://extensions`) and turn on **Developer mode**.
 3. **Load unpacked** → pick the `extension/` folder.
-4. The settings page opens. Enter the server URL and access token, then **Test connection**.
+4. The settings page opens. Enter the server URL, then your Trailmark **username and password**, and **Sign in**.
+   The password isn't stored; this browser gets its own key (it stays on this device and doesn't sync to your
+   other browsers). **Test connection** checks it.
 
-![Extension settings](images/extension-options.png)
+![Extension sign-in](images/extension-sign-in.png)
+
+![Extension settings, signed in](images/extension-options.png)
 
 ## Record
 
-Click the Trailmark icon in the toolbar, name the task and press **Start recording** (or **Alt+Shift+R**).
+Click the Trailmark icon in the toolbar, name the task, choose **My guides** (only you) or **Shared** (everyone),
+and press **Start recording** (or **Alt+Shift+R**, which uses the last choice).
 
 ![Popup before recording](images/extension-popup-idle.png)
 

@@ -4,8 +4,10 @@
   <div class="head"><img src="icons/icon32.png" alt="">Trailmark</div>
   <div id="idle" hidden>
     <input id="title" type="text" placeholder="What task are you recording?">
+    <div class="lib"><label><input type="radio" name="lib" value="private" checked> 🔒 My guides</label>
+      <label><input type="radio" name="lib" value="shared"> 👥 Shared</label></div>
     <button id="start" class="primary">Start recording</button>
-    <p class="muted">Shortcut: Alt+Shift+R starts and stops. <a href="#" id="library">Open guide library</a> · <a href="#" id="opts">Settings</a></p>
+    <p class="muted">Shortcut: Alt+Shift+R starts and stops. <a href="#" id="library">Open guide library</a> · <a href="#" id="opts">Settings</a><br><span id="who"></span></p>
   </div>
   <div id="busy" hidden>
     <div class="rec"><span class="dot"></span><strong id="rtitle"></strong></div>

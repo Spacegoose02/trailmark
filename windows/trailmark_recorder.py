@@ -37,7 +37,8 @@ import winapi as win
 APP = "Trailmark"
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP
 CONFIG_FILE = CONFIG_DIR / "config.json"
-DEFAULTS = {"server_url": "http://localhost:8080", "token": "", "record_typed_values": True, "capture_mode": "screen"}
+DEFAULTS = {"server_url": "http://localhost:8080", "token": "", "user": None, "record_typed_values": True,
+            "capture_mode": "screen"}
 
 ROLE_BY_TYPE = {
     "ButtonControl": "button", "SplitButtonControl": "button", "HyperlinkControl": "link",
@@ -82,6 +83,22 @@ def save_config(cfg: dict):
 
 # ---------------------------------------------------------------- server client
 
+class SignedOut(Exception):
+    pass
+
+
+def _check(r):
+    """Raise with the server's own message (it explains what to do) instead of a bare HTTP code."""
+    if r.status_code == 401 and "/api/auth/" not in r.url:
+        raise SignedOut("You were signed out. Open Settings from the tray icon and sign in again.")
+    if not r.ok:
+        try:
+            detail = r.json().get("detail")
+        except ValueError:
+            detail = None
+        raise RuntimeError(detail if isinstance(detail, str) else f"{r.status_code} {r.text[:200]}")
+
+
 class Server:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -95,12 +112,26 @@ class Server:
 
     def ping(self):
         r = requests.get(f"{self.base}/api/ping", headers=self._h(), timeout=8)
-        r.raise_for_status()
+        _check(r)
         return r.json()
+
+    def login(self, username, password):
+        """Swap a username and password for this PC's own key. The password itself is never saved."""
+        device = f"Windows app: {os.environ.get('COMPUTERNAME', 'this PC')}"
+        r = requests.post(f"{self.base}/api/auth/login", json={"username": username, "password": password,
+                                                                "device": device}, timeout=15)
+        _check(r)
+        return r.json()
+
+    def logout(self):
+        try:
+            requests.post(f"{self.base}/api/auth/logout", headers=self._h(), timeout=8)
+        except requests.RequestException:
+            pass
 
     def create_guide(self, title, library="private"):
         r = requests.post(f"{self.base}/api/guides", json={"title": title, "library": library}, headers=self._h(), timeout=15)
-        r.raise_for_status()
+        _check(r)
         return r.json()
 
     def add_step(self, guide_id, event, jpeg):
@@ -452,36 +483,74 @@ def select_region() -> dict | None:
 
 
 def settings_dialog(cfg: dict, on_save):
+    """Server address and sign-in. Signing in stores a per-PC key, never the password."""
     import tkinter as tk
     from tkinter import messagebox
     root = tk.Tk(); root.title(f"{APP} settings"); root.attributes("-topmost", True); root.resizable(False, False)
     frm = tk.Frame(root, padx=16, pady=14); frm.pack()
-    url = tk.StringVar(value=cfg["server_url"]); tok = tk.StringVar(value=cfg["token"])
+    state = {"token": cfg.get("token", ""), "user": cfg.get("user")}
+    url = tk.StringVar(value=cfg["server_url"])
     typed = tk.BooleanVar(value=cfg["record_typed_values"])
+    uname = tk.StringVar(value=(state["user"] or {}).get("username", "")); pw = tk.StringVar()
     tk.Label(frm, text="Server URL").grid(row=0, column=0, sticky="w")
-    tk.Entry(frm, textvariable=url, width=44).grid(row=1, column=0, columnspan=2, pady=(0, 8))
-    tk.Label(frm, text="Access token").grid(row=2, column=0, sticky="w")
-    tk.Entry(frm, textvariable=tok, width=44, show="•").grid(row=3, column=0, columnspan=2, pady=(0, 8))
+    tk.Entry(frm, textvariable=url, width=44).grid(row=1, column=0, columnspan=2, pady=(0, 10))
+    acct = tk.LabelFrame(frm, text="Account", padx=10, pady=8); acct.grid(row=2, column=0, columnspan=2, sticky="we")
     tk.Checkbutton(frm, text="Include what I type in step text (passwords are never recorded)",
-                   variable=typed).grid(row=4, column=0, columnspan=2, sticky="w")
+                   variable=typed).grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 0))
 
     def values():
-        return {"server_url": url.get().strip(), "token": tok.get().strip(), "record_typed_values": typed.get()}
+        return {"server_url": url.get().strip(), "token": state["token"], "user": state["user"],
+                "record_typed_values": typed.get()}
+
+    def sign_in(_e=None):
+        try:
+            r = Server(values()).login(uname.get().strip(), pw.get())
+        except Exception as e:
+            messagebox.showerror(APP, f"Could not sign in:\n{e}", parent=root)
+            return
+        state.update(token=r["token"], user=r["user"]); pw.set("")
+        on_save(values()); draw()
+
+    def sign_out():
+        Server(values()).logout()
+        state.update(token="", user=None); on_save(values()); draw()
 
     def test():
         try:
             info = Server(values()).ping()
             ai = info.get("ai", {})
-            messagebox.showinfo(APP, f"Connected.\nAI: {ai.get('provider')} {ai.get('model') or ''}", parent=root)
+            who = (info.get("user") or {}).get("display_name", "")
+            messagebox.showinfo(APP, f"Connected as {who}.\nAI: {ai.get('provider')} {ai.get('model') or ''}", parent=root)
         except Exception as e:
             messagebox.showerror(APP, f"Could not connect:\n{e}", parent=root)
 
-    def save():
+    def draw():
+        for w in acct.winfo_children():
+            w.destroy()
+        if state["user"]:
+            u = state["user"]
+            tk.Label(acct, text=f"Signed in as {u['display_name']} ({u['username']})").grid(row=0, column=0, sticky="w")
+            row = tk.Frame(acct); row.grid(row=1, column=0, sticky="w", pady=(8, 0))
+            tk.Button(row, text="Test connection", command=test).pack(side="left", padx=(0, 6))
+            tk.Button(row, text="Sign out", command=sign_out).pack(side="left")
+        else:
+            tk.Label(acct, text="Username").grid(row=0, column=0, sticky="w")
+            e = tk.Entry(acct, textvariable=uname, width=30); e.grid(row=0, column=1, pady=2)
+            tk.Label(acct, text="Password").grid(row=1, column=0, sticky="w")
+            p = tk.Entry(acct, textvariable=pw, width=30, show="•"); p.grid(row=1, column=1, pady=2)
+            p.bind("<Return>", sign_in)
+            tk.Button(acct, text="Sign in", command=sign_in, default="active").grid(row=2, column=1, sticky="e", pady=(6, 0))
+            tk.Label(acct, text="Your admin sends you an invite link to set your password.", fg="#667085").grid(
+                row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+            (p if uname.get() else e).focus_set()
+
+    def close():
         on_save(values()); root.destroy()
 
+    draw()
     btns = tk.Frame(frm); btns.grid(row=5, column=0, columnspan=2, sticky="e", pady=(12, 0))
-    tk.Button(btns, text="Test connection", command=test).pack(side="left", padx=4)
-    tk.Button(btns, text="Save", command=save, default="active").pack(side="left")
+    tk.Button(btns, text="Done", command=close).pack(side="left")
+    root.protocol("WM_DELETE_WINDOW", close)
     root.mainloop()
 
 
@@ -549,7 +618,8 @@ class TrayApp:
                 self.notify(msg)
                 webbrowser.open(f"{self.cfg['server_url'].rstrip('/')}/app/#/guide/{guide['id']}")
             else:
-                if not self.cfg["token"] and not self.cfg["server_url"]:
+                if not self.cfg.get("token"):
+                    self.notify("Sign in first: the Settings window is opening.")
                     return self.settings()
                 choice = start_dialog(self.cfg)
                 if not choice:
@@ -565,8 +635,12 @@ class TrayApp:
                     win.bring_to_front(choice["hwnd"])
                 try:
                     self.rec.start(choice["title"], choice["mode"], choice["hwnd"], region, choice["library"])
+                except SignedOut as e:
+                    self.cfg.update(token="", user=None); save_config(self.cfg)
+                    self.notify(str(e))
+                    return
                 except Exception as e:
-                    self.notify(f"Couldn't reach your Trailmark server: {e}. Check Settings.")
+                    self.notify(f"Couldn't start recording: {e}")
                     return
                 self.refresh()
                 where = {"screen": "", "window": " (only this app)", "region": " (only the selected area)"}[choice["mode"]]
@@ -594,7 +668,7 @@ class TrayApp:
     def run(self):
         hk = keyboard.GlobalHotKeys({"<ctrl>+<alt>+r": self.toggle, "<ctrl>+<alt>+p": self.pause})
         hk.start()
-        if not CONFIG_FILE.exists():
+        if not self.cfg.get("token"):
             threading.Thread(target=self.settings, daemon=True).start()
         self.icon.run()
 

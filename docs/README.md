@@ -2,8 +2,9 @@
 
 | Guide | What it covers |
 |---|---|
-| [Server setup](server-setup.md) | Proxmox GPU passthrough, NVIDIA toolkit, Docker Compose on CasaOS, settings, HTTPS |
-| [Windows app](windows-app.md) | Installing `Trailmark.exe`, recording any program, hotkeys, privacy |
+| [Server setup](server-setup.md) | Proxmox GPU passthrough, NVIDIA toolkit, Docker Compose on CasaOS, the T1000, settings, HTTPS |
+| [Accounts and libraries](accounts.md) | First admin, inviting people, private and shared libraries, teams, devices |
+| [Windows app](windows-app.md) | Installing `Trailmark.exe`, signing in, whole screen / one app / region, hotkeys, privacy |
 | [Browser extension](extension.md) | Loading the extension in Chrome/Edge, recording web apps |
 | [Editing and sharing](editing-and-sharing.md) | The editor, AI polish, share links, PDF/HTML/Markdown export |
 | [Racky integration](racky.md) | Publishing guides to Racky notes and doc sites, sync, conflicts |

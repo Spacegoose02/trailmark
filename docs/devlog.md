@@ -2,6 +2,48 @@
 
 What was built, why, and what broke along the way. Newest first.
 
+## 2026-12-08: capture modes, user accounts, shared AI, T1000
+
+**Capture modes (Windows app).** The start window now asks what to capture: the whole screen, one app window (picked
+from a list of open apps), or a region you drag on a dimmed overlay. Window mode follows the app's own window and its
+pop-up menus (the union of the app window and the clicked root window when both belong to the same process), uses
+DWM's real frame bounds so shadows aren't captured, and ignores clicks and keys in other apps. Geometry lives in
+`capture_geometry.py` (pure Python, 7 tests that run on Linux CI); Win32 calls are in `winapi.py`, smoke-tested on
+the Windows runner.
+
+**User accounts instead of one shared key.** SAML wasn't an option, so Trailmark has its own accounts: the server
+key is used once as a setup key for the first admin; admins add people and send them a one-time invite link (7 days)
+where they choose a password. Passwords are hashed with scrypt; each sign-in (web, Windows app, extension) gets its
+own `tm_...` device token, stored only as a SHA-256 hash and listed on the account page so it can be signed out.
+Wrong passwords are rate limited per username. Disabling someone or sending a reset link signs them out everywhere.
+
+**Libraries.** Each guide has an owner, a library (`private` or `shared`) and a team label. Private guides are
+invisible to everyone else, admins too (they get a 404, not a 403, so titles don't leak). Shared guides are editable
+by all; only the author or an admin deletes, and only the author moves a guide between libraries. Teams are only
+labels with a filter, because the teams work together. Existing guides were migrated to the shared library and
+assigned to the first admin at setup.
+
+**AI for everyone on one GPU.** All model calls go through one `asyncio.Semaphore` (`TRAILMARK_AI_CONCURRENCY=1`).
+Polish jobs run step by step, so two people's guides alternate instead of one waiting for the whole other guide; a
+test checks the model never runs twice at once and that the calls alternate. Jobs are `queued` until their first
+step runs; the editor shows "Waiting for the AI…" or "sharing the AI with N others". Polishing a guide that is
+already running returns the same job.
+
+**The GPU is a T1000 8 GB, not an A2000.** Kept `gemma4:e4b` (about 6.6 GB with vision, Q4_K_M) as the default,
+with an 8K context, flash attention and a q8 KV cache in `docker-compose.yml` so it fits, `OLLAMA_MAX_LOADED_MODELS=1`,
+and `gemma4:e2b` documented as the fallback. Not yet measured on the real card.
+
+**Recorders sign in.** The extension's settings page and the Windows app's settings window take a username and
+password, swap them for a device token and drop the password. The extension keeps the token in
+`chrome.storage.local` (not `sync`), so it doesn't follow you to other browsers. Both ask where to save
+(My guides / Shared).
+
+Tests: 22 server tests (8 new for accounts, libraries and the AI queue), plus an end-to-end Playwright run that
+sets up the first admin, invites people through the UI, accepts an invite, checks a colleague can't see private
+guides or delete someone else's guide, and signs in through the real extension.
+
+Bugs caught on the way: the admin page's checkboxes picked up the 150px width meant for text inputs; "1 steps".
+
 ## 2026-12-07 (evening): blur, written steps, Racky fix
 
 **Blur private information.** New **Blur area** mode in the editor: drag boxes over a screenshot. Boxes are stored
@@ -75,7 +117,7 @@ AI-polish screenshots show only the button and progress bar, because the stand-i
 
 ## 2026-12-07 (morning): first build
 
-- Chose a self-hosted server (the person has an RTX A2000 8 GB on Proxmox → Debian → CasaOS), a **Windows .exe
+- Chose a self-hosted server (the person has an 8 GB NVIDIA card, first given as an RTX A2000, later corrected to a T1000, on Proxmox → Debian → CasaOS), a **Windows .exe
   recorder** (they asked for one) and a **browser extension** (cleaner steps for web apps).
 - **Server:** Python + FastAPI + SQLite, screenshots on disk, highlight drawn with Pillow. Step text is written by
   the server from raw events, so both recorders share the same wording.

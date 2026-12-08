@@ -53,6 +53,11 @@ MIGRATIONS = [
     "ALTER TABLE guides ADD COLUMN racky_public_url TEXT",
     # Blurred areas on a step's screenshot, as fractions of the image: [{x, y, w, h}]
     "ALTER TABLE steps ADD COLUMN redactions TEXT NOT NULL DEFAULT '[]'",
+    # Accounts: who made a guide, which library it is in, optional team tag. Guides made before accounts
+    # existed (with the shared server key) go to the shared library.
+    "ALTER TABLE guides ADD COLUMN owner_id TEXT",
+    "ALTER TABLE guides ADD COLUMN library TEXT NOT NULL DEFAULT 'shared'",
+    "ALTER TABLE guides ADD COLUMN team TEXT NOT NULL DEFAULT ''",
 ]
 
 
@@ -119,25 +124,47 @@ def _guide(row) -> dict:
     return dict(row)
 
 
-def create_guide(title: str, start_url: str = "") -> dict:
+def create_guide(title: str, start_url: str = "", owner_id: str | None = None, library: str = "private",
+                 team: str = "") -> dict:
     now = time.time()
     g = dict(id=new_id(), share_id=secrets.token_urlsafe(9), title=title or "Untitled guide",
-             description="", start_url=start_url, created_at=now, updated_at=now)
+             description="", start_url=start_url, created_at=now, updated_at=now, owner_id=owner_id,
+             library=library if library in ("private", "shared") else "private", team=team)
     with conn() as c:
-        c.execute("""INSERT INTO guides (id, share_id, title, description, start_url, created_at, updated_at)
-                     VALUES (:id,:share_id,:title,:description,:start_url,:created_at,:updated_at)""", g)
-    return g
+        c.execute(f"INSERT INTO guides ({', '.join(g)}) VALUES ({', '.join(':' + k for k in g)})", g)
+    return get_guide(g["id"], with_steps=False)
 
 
-def list_guides() -> list[dict]:
+def list_guides(viewer_id: str | None = None, library: str | None = None, team: str | None = None,
+                see_all: bool = False) -> list[dict]:
+    """Guides a person can see: the shared library plus their own private guides."""
+    where, args = [], []
+    if not see_all:
+        where.append("(g.library='shared' OR g.owner_id=?)")
+        args.append(viewer_id)
+    if library == "shared":
+        where.append("g.library='shared'")
+    elif library == "private":
+        where.append("g.library='private' AND g.owner_id IS ?")
+        args.append(viewer_id)
+    if team:
+        where.append("g.team=?")
+        args.append(team)
+    sql = f"""SELECT g.*, COUNT(s.id) AS step_count, u.display_name AS owner_name,
+                     (SELECT id FROM steps WHERE guide_id=g.id AND has_shot=1 ORDER BY position LIMIT 1) AS cover_step
+              FROM guides g LEFT JOIN steps s ON s.guide_id=g.id LEFT JOIN users u ON u.id=g.owner_id
+              {'WHERE ' + ' AND '.join(where) if where else ''}
+              GROUP BY g.id ORDER BY g.updated_at DESC"""
     with conn() as c:
-        rows = c.execute(
-            """SELECT g.*, COUNT(s.id) AS step_count,
-                      (SELECT id FROM steps WHERE guide_id=g.id AND has_shot=1 ORDER BY position LIMIT 1) AS cover_step
-               FROM guides g LEFT JOIN steps s ON s.guide_id=g.id
-               GROUP BY g.id ORDER BY g.updated_at DESC"""
-        ).fetchall()
+        rows = c.execute(sql, args).fetchall()
     return [dict(r) for r in rows]
+
+
+def teams() -> list[str]:
+    with conn() as c:
+        rows = c.execute("""SELECT team FROM users WHERE team<>'' UNION SELECT team FROM guides WHERE team<>''
+                            ORDER BY 1""").fetchall()
+    return [r[0] for r in rows]
 
 
 def get_guide(guide_id: str = None, share_id: str = None, with_steps=True) -> dict | None:
@@ -160,7 +187,8 @@ def touch(c, guide_id):
 
 
 def update_guide(guide_id: str, fields: dict):
-    allowed = {k: v for k, v in fields.items() if k in ("title", "description") and v is not None}
+    allowed = {k: v for k, v in fields.items() if k in ("title", "description", "library", "team", "owner_id")
+               and v is not None}
     if not allowed:
         return
     with conn() as c:

@@ -22,8 +22,8 @@ def app_env(tmp_path, monkeypatch):
     monkeypatch.setenv("RACKY_URL", "http://racky.test")
     monkeypatch.setenv("RACKY_TOKEN", "rk_test")
     monkeypatch.setenv("RACKY_AUTO_SYNC", "false")
-    from app import ai, db, racky, main
-    for m in (db, ai, racky, main):
+    from app import accounts, ai, db, racky, main
+    for m in (db, accounts, ai, racky, main):
         importlib.reload(m)
     return main, db, ai, racky
 
@@ -64,8 +64,9 @@ def test_auth_required(client):
 def test_auto_token_when_unset(tmp_path, monkeypatch):
     monkeypatch.setenv("TRAILMARK_DATA", str(tmp_path))
     monkeypatch.delenv("TRAILMARK_TOKEN", raising=False)
-    from app import db, main
+    from app import accounts, db, main
     importlib.reload(db)
+    importlib.reload(accounts)
     importlib.reload(main)
     with TestClient(main.app) as c:
         token = (tmp_path / "token.txt").read_text().strip()
@@ -175,10 +176,11 @@ def test_migration_from_first_release(tmp_path, monkeypatch):
         INSERT INTO guides VALUES ('old', 'sh', 'Old guide', '', '', 1, 1);""")
     con.close()
     monkeypatch.setenv("TRAILMARK_DATA", str(tmp_path))
-    from app import db
+    from app import accounts, db
     importlib.reload(db)
     db.init()
     db.init()  # running again is a no-op
+    accounts.init()
     assert db.get_guide("old")["racky_note_id"] is None
     assert db.create_guide("New")["title"] == "New"
 

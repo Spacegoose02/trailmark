@@ -21,6 +21,9 @@ services:
       OLLAMA_URL: "http://ollama:11434"
       OLLAMA_MODEL: "${OLLAMA_MODEL:-gemma4:e4b}"
       TRAILMARK_AI_VISION: "${TRAILMARK_AI_VISION:-true}"  # send screenshots to the model
+      # How many model calls run at once. Everyone's polish requests queue and take turns step by step.
+      # Keep 1 on an 8 GB card (T1000); raise it only with OLLAMA_NUM_PARALLEL on a bigger GPU.
+      TRAILMARK_AI_CONCURRENCY: "${TRAILMARK_AI_CONCURRENCY:-1}"
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
       CLAUDE_MODEL: "${CLAUDE_MODEL:-claude-sonnet-5-5}"
       # Racky: publish guides as notes / doc-site pages (leave empty to turn off)
@@ -40,8 +43,14 @@ services:
     container_name: trailmark-ollama
     restart: unless-stopped
     environment:
-      OLLAMA_KEEP_ALIVE: "10m"
+      # Sized for an 8 GB card such as the NVIDIA T1000: one model, one request at a time,
+      # a short context (Trailmark sends one step at a time) and a compressed KV cache.
+      OLLAMA_KEEP_ALIVE: "30m"
       OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_CONTEXT_LENGTH: "${OLLAMA_CONTEXT_LENGTH:-8192}"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
     volumes:
       - /DATA/AppData/trailmark/ollama:/root/.ollama
     deploy:

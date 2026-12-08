@@ -4,11 +4,13 @@ Record a task once and get a step-by-step how-to guide with screenshots, ready f
 
 ![A shared guide](docs/images/share-page.png)
 
-- **Windows app** (`Trailmark.exe`): a tray app that records clicks and typing in *any* Windows program.
+- **Windows app** (`Trailmark.exe`): a tray app that records clicks and typing in *any* Windows program: the whole
+  screen, one app window, or a region you draw.
 - **Browser extension** (Chrome / Edge): records web apps with exact button and field names.
 - **Server** (Docker, self-hosted): stores guides, hosts the editor and share links, and runs a local AI model on
   your GPU to clean up the wording.
 - **Racky**: publish guides as Racky notes and doc-site pages, kept in sync.
+- **Accounts**: everyone signs in with their own account; private "My guides" plus one shared library, with team tags.
 - **Privacy**: blur names, emails or numbers in any screenshot; passwords are never recorded.
 
 ```
@@ -26,13 +28,14 @@ On the Debian/CasaOS box (GPU passthrough and NVIDIA toolkit first, see [server 
 git clone https://github.com/Spacegoose02/trailmark.git && cd trailmark
 cp .env.example .env
 docker compose up -d --build
-docker logs trailmark        # prints your access token on first start
+docker logs trailmark        # prints the one-time setup key on first start
 ```
 
 On [SGIU Procyon](https://github.com/Spacegoose02/procyon), install Trailmark from the App Store instead. It uses the
 prebuilt image `ghcr.io/spacegoose02/trailmark`, which is published from `main`.
 
-Open `http://<server-ip>:8080/`, sign in with the token, then install a recorder:
+Open `http://<server-ip>:8080/`, paste the setup key to create your admin account, invite your team from **People**
+([accounts](docs/accounts.md)), then install a recorder and sign in to it:
 - **Windows:** download `Trailmark.exe` from Actions → *Build Windows recorder* → Artifacts ([details](docs/windows-app.md)).
 - **Chrome/Edge:** load the `extension/` folder unpacked ([details](docs/extension.md)).
 
@@ -45,7 +48,8 @@ Record with **Ctrl+Alt+R** (Windows app) or **Alt+Shift+R** (extension). Stoppin
 | | |
 |---|---|
 | [Server setup](docs/server-setup.md) | Proxmox GPU passthrough, NVIDIA toolkit, Compose on CasaOS, settings, HTTPS |
-| [Windows app](docs/windows-app.md) | Install, hotkeys, what is recorded, privacy |
+| [Accounts and libraries](docs/accounts.md) | First admin, invites, My guides and Shared, teams, devices |
+| [Windows app](docs/windows-app.md) | Install, sign in, whole screen / one app / region, hotkeys, privacy |
 | [Browser extension](docs/extension.md) | Install and record web apps |
 | [Editing and sharing](docs/editing-and-sharing.md) | Editor, AI polish, share links, PDF / HTML / Markdown |
 | [Racky integration](docs/racky.md) | Publish to Racky notes and doc sites |

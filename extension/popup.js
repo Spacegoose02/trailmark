@@ -10,14 +10,21 @@ async function render() {
     $('rtitle').textContent = r.paused ? `Paused: ${r.title}` : r.title;
     $('count').textContent = `${r.steps || 0} actions captured${r.failed ? `, ${r.failed} failed to upload` : ''}`;
     $('pause').textContent = r.paused ? 'Resume' : 'Pause';
-  } else $('title').focus();
+  } else {
+    const { user, library = 'private' } = await chrome.storage.local.get(['user', 'library']);
+    $('who').textContent = user ? `Signed in as ${user.display_name}` : 'Not signed in';
+    document.querySelector(`input[name=lib][value=${library}]`).checked = true;
+    $('title').focus();
+  }
 }
 
 $('start').onclick = async () => {
-  const { server_url, token } = await chrome.storage.sync.get(['server_url', 'token']);
-  if (!server_url) return chrome.runtime.openOptionsPage();
+  const { token } = await chrome.storage.local.get('token');
+  if (!token) return chrome.runtime.openOptionsPage();
+  const library = document.querySelector('input[name=lib]:checked').value;
+  await chrome.storage.local.set({ library });
   $('start').disabled = true;
-  const res = await send({ type: 'tm:start', title: $('title').value.trim() });
+  const res = await send({ type: 'tm:start', title: $('title').value.trim(), library });
   $('start').disabled = false;
   if (!res.ok) return showErr(`Couldn't reach your server: ${res.error}`);
   window.close();

@@ -11,27 +11,38 @@ and uploads each step to your server.
 1. Download `Trailmark.exe`: in the repo, **Actions → Build Windows recorder → latest run → Artifacts**, or from
    **Releases** once a version tag (`v0.1.0`) is pushed.
 2. Run it. SmartScreen warns because the file isn't code-signed: **More info → Run anyway**.
-3. The settings window opens the first time: enter the **Server URL** (`http://<server-ip>:8080`) and the **access
-   token**, click **Test connection**, then **Save**.
+3. The settings window opens the first time: enter the **Server URL** (`http://<server-ip>:8080`), then your
+   Trailmark **username and password** and click **Sign in**. Your password isn't saved: this PC gets its own key,
+   which shows as "Windows app: <PC name>" on your account page and can be signed out from there.
+   No account yet? Ask a Trailmark admin for an invite link.
 
 A tray icon (dark square, orange dot) appears. Right-click it for the menu.
 
 ## Record
 
-1. Press **Ctrl+Alt+R** (or click the tray icon) and name the task, e.g. "Submit an expense report".
+1. Press **Ctrl+Alt+R** (or click the tray icon). A small window asks for:
+   - the task name, e.g. "Submit an expense report";
+   - **what to capture**:
+     - **Whole screen**: the monitor you click on (as before).
+     - **One app window**: pick the app from the list. Screenshots show only that window (plus its menus and
+       pop-ups), and clicks in other apps are ignored, so chat pop-ups and your second monitor stay out of the guide.
+     - **A region I draw**: the screen dims and you drag a rectangle. Only clicks inside it are recorded and
+       screenshots are cropped to it.
+   - **Save to**: *My guides* (only you) or *Shared* (everyone). You can move it later in the editor.
 2. The icon turns red. Do the task normally.
-3. Press **Ctrl+Alt+R** again. The guide opens in the editor in your browser.
+3. Press **Ctrl+Alt+R** again. The guide opens in the editor in your browser. The notification says how many clicks
+   were ignored for being outside the chosen window or region.
 
 | | |
 |---|---|
 | Ctrl+Alt+R | Start / stop |
 | Ctrl+Alt+P | Pause / resume (nothing is recorded while paused) |
 | Tray → Open guide library | Opens the editor |
-| Tray → Settings… | Server, token, typed-text setting |
+| Tray → Settings… | Server, sign in / sign out, typed-text setting |
 
 ## What gets recorded
 
-- **Clicks** (left and right): a screenshot of the monitor you clicked on, and the name of the control under the
+- **Clicks** (left and right): a screenshot of the monitor, window or region you chose, and the name of the control under the
   pointer, read through Windows UI Automation (the same information screen readers use). Unnamed icons use their
   parent's name.
 - **Typing**: buffered per field and sent as one step ("Type `hello` into **Search**") when you press Enter/Tab or
@@ -43,7 +54,8 @@ A tray icon (dark square, orange dot) appears. Right-click it for the menu.
 Steps upload in the background in order. If the server is unreachable, each step retries for ~30 seconds; the stop
 notification says how many failed.
 
-Settings are stored in `%APPDATA%\Trailmark\config.json`.
+Settings (server, your device key, last capture mode and library) are stored in `%APPDATA%\Trailmark\config.json`.
+If an admin disables your account or you sign the PC out from your account page, the app tells you to sign in again.
 
 ## Build it yourself
 

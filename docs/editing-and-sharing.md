@@ -2,9 +2,10 @@
 
 ## Guide library
 
-Every recording lands here, newest first.
+Every recording lands here, newest first. Tabs switch between everything you can see, **My guides** (private to you) and
+**Shared with everyone**; see [Accounts and libraries](accounts.md).
 
-![Guide library](images/library.png)
+![Guide library](images/library-everything.png)
 
 ## Editor
 

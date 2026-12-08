@@ -1,14 +1,32 @@
 # API
 
-Interactive docs: `http://<server>:8080/api/docs`. All `/api` calls need `Authorization: Bearer <TRAILMARK_TOKEN>`.
-Share pages under `/g/<share_id>` are public.
+Interactive docs: `http://<server>:8080/api/docs`. All `/api` calls need `Authorization: Bearer <token>`, where the
+token is a personal device token from `/api/auth/login` (`tm_...`) or the server key (`TRAILMARK_TOKEN`, acts as an
+admin that sees every guide; meant for setup and scripts). Share pages under `/g/<share_id>` are public.
+
+## Accounts
+
+| Method | Path | |
+|---|---|---|
+| GET | `/api/auth` | Public. `{ setup_needed }` |
+| POST | `/api/auth/setup` | Public, once. `{ setup_key, username, password, display_name?, team? }` → first admin + token |
+| POST | `/api/auth/login` | Public. `{ username, password, device }` → `{ user, token }`. 8 wrong passwords in 5 minutes locks for a while |
+| POST | `/api/auth/logout` | Revokes the token used for the call |
+| GET / POST | `/api/auth/invite/{code}` | Public. Who the invite is for / `{ password, device? }` sets the password and signs in |
+| GET | `/api/me` | You, plus your signed-in `devices` |
+| PUT | `/api/me/password` | `{ current, password }` |
+| DELETE | `/api/me/devices/{id}` | Sign out one device |
+| GET / POST | `/api/admin/users` | Admin. List / `{ username, display_name?, team?, is_admin? }` → `{ user, invite_url }` |
+| PATCH | `/api/admin/users/{id}` | Admin. `{ display_name?, team?, is_admin?, disabled? }`. Disabling signs them out everywhere |
+| POST | `/api/admin/users/{id}/invite` | Admin. New invite / password-reset link; signs them out everywhere |
+| GET | `/api/teams` | Team names in use |
 
 ## Recording
 
 | Method | Path | |
 |---|---|---|
-| GET | `/api/ping` | Check the token; returns the AI provider |
-| POST | `/api/guides` | `{ title, start_url? }` → new guide |
+| GET | `/api/ping` | Check the token; returns the AI provider and `user` |
+| POST | `/api/guides` | `{ title, start_url?, library?, team? }` → new guide. `library` is `private` (default) or `shared`; `team` defaults to yours |
 | POST | `/api/guides/{id}/steps` | multipart: `event` (JSON) + `screenshot` (JPEG). The server writes the step text |
 
 `event` fields: `kind` (`click`, `type`, `select`, `key`, `navigate`), `target` `{ label, role, tag, selector, rect: {x,y,w,h}, checked?, field_type? }`,
@@ -22,14 +40,14 @@ instead of adding one.
 
 | Method | Path | |
 |---|---|---|
-| GET | `/api/guides` | Library |
-| GET / PATCH / DELETE | `/api/guides/{id}` | `PATCH { title?, description? }` |
+| GET | `/api/guides` | `?library=private\|shared&team=...`. Shared guides plus your own private ones |
+| GET / PATCH / DELETE | `/api/guides/{id}` | `PATCH { title?, description?, team?, library? }`. Only the author moves a guide between libraries; only the author or an admin deletes it. Someone else's private guide is a 404 |
 | PATCH / DELETE | `/api/steps/{id}` | `PATCH { text?, tip?, highlight?, redactions? }`. `redactions` is the full list of blur boxes, as fractions of the image: `[{ x, y, w, h }]` |
 | PUT | `/api/steps/{id}/screenshot` | multipart `screenshot` (any image): replace the picture |
 | POST | `/api/guides/{id}/steps/manual` | `{ text, after? }`: a written step, after step `after` (or at the end) |
 | PUT | `/api/guides/{id}/order` | `{ step_ids: [...] }` |
 | PUT | `/api/guides/{id}/bulk` | `{ title?, description?, steps: [{ id, text, tip }] }` |
-| POST | `/api/guides/{id}/polish` | Start AI polish → job; `GET /api/jobs/{job_id}` for progress (`before` holds the undo data) |
+| POST | `/api/guides/{id}/polish` | Start AI polish → job (`status` `queued` → `running` → `done`/`error`, `others` = other guides sharing the AI). Polishing a guide that is already running returns that job. `GET /api/jobs/{job_id}` for progress (`before` holds the undo data) |
 | GET | `/api/integrations` | `{ ai, racky }` |
 | POST / DELETE | `/api/guides/{id}/racky` | Publish (`{ force? }`; 409 if edited in Racky) / unlink |
 

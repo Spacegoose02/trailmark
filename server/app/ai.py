@@ -1,4 +1,5 @@
 """Swappable AI providers. Ollama (local GPU) by default, Claude optional."""
+import asyncio
 import base64
 import json
 import os
@@ -12,7 +13,11 @@ OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "gemma4:e4b")
 USE_VISION = os.environ.get("TRAILMARK_AI_VISION", "true").lower() in ("1", "true", "yes")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
-TIMEOUT = float(os.environ.get("TRAILMARK_AI_TIMEOUT", "180"))
+TIMEOUT = float(os.environ.get("TRAILMARK_AI_TIMEOUT", "300"))
+# How many model calls run at once. One GPU with 8 GB fits one at a time; asyncio's semaphore is first-come,
+# first-served, and polish takes it per step, so several people's guides take turns step by step.
+CONCURRENCY = max(1, int(os.environ.get("TRAILMARK_AI_CONCURRENCY", "1")))
+_gpu = asyncio.Semaphore(CONCURRENCY)
 
 
 class AIError(Exception):
@@ -21,10 +26,16 @@ class AIError(Exception):
 
 def info() -> dict:
     model = {"ollama": OLLAMA_MODEL, "claude": CLAUDE_MODEL}.get(PROVIDER)
-    return {"provider": PROVIDER, "model": model, "vision": USE_VISION and PROVIDER != "none"}
+    return {"provider": PROVIDER, "model": model, "vision": USE_VISION and PROVIDER != "none",
+            "concurrency": CONCURRENCY}
 
 
 async def chat(system: str, user: str, images: list[bytes] | None = None) -> str:
+    async with _gpu:
+        return await _chat(system, user, images)
+
+
+async def _chat(system: str, user: str, images: list[bytes] | None = None) -> str:
     images = images if USE_VISION else None
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         if PROVIDER == "ollama":

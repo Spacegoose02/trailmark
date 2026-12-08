@@ -1,17 +1,43 @@
 // Trailmark background worker: owns the recording, takes screenshots, uploads steps to the server.
-const DEFAULTS = { server_url: 'http://localhost:8080', token: '', record_typed_values: true };
-const settings = async () => ({ ...DEFAULTS, ...(await chrome.storage.sync.get(Object.keys(DEFAULTS))) });
+// Server URL and preferences sync between your browsers; the sign-in key stays on this device only.
+const DEFAULTS = { server_url: 'http://localhost:8080', record_typed_values: true };
+const settings = async () => ({ ...DEFAULTS, ...(await chrome.storage.sync.get(Object.keys(DEFAULTS))),
+  ...(await chrome.storage.local.get(['token', 'user'])) });
+const base = (s) => s.server_url.replace(/\/$/, '');
 const getRec = async () => (await chrome.storage.local.get('recording')).recording || null;
 const setRec = (recording) => chrome.storage.local.set({ recording });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function api(path, opts = {}) {
   const s = await settings();
-  const res = await fetch(s.server_url.replace(/\/$/, '') + path, {
-    ...opts, headers: { Authorization: `Bearer ${s.token}`, ...(opts.headers || {}) },
+  if (!s.token && !opts.public) throw new Error('Not signed in. Open Trailmark settings and sign in.');
+  const res = await fetch(base(s) + path, {
+    ...opts, headers: { ...(s.token ? { Authorization: `Bearer ${s.token}` } : {}), ...(opts.headers || {}) },
   });
-  if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 200)}`);
+  if (res.status === 401 && !opts.public) {
+    await chrome.storage.local.remove(['token', 'user']);
+    throw new Error('You were signed out. Open Trailmark settings and sign in again.');
+  }
+  if (!res.ok) {
+    const body = await res.text();
+    let detail; try { detail = JSON.parse(body).detail; } catch { /* not JSON */ }
+    throw new Error(detail || `${res.status} ${body.slice(0, 200)}`);
+  }
   return res.json();
+}
+
+async function login(username, password) {
+  const r = await api('/api/auth/login', {
+    method: 'POST', public: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password, device: `Browser extension (${/Edg\//.test(navigator.userAgent) ? 'Edge' : 'Chrome'})` }),
+  });
+  await chrome.storage.local.set({ token: r.token, user: r.user });
+  return r.user;
+}
+
+async function logout() {
+  await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  await chrome.storage.local.remove(['token', 'user']);
 }
 
 // Chrome allows ~2 captureVisibleTab calls per second.
@@ -68,11 +94,12 @@ async function ensureContentScript(tabId) {
   try { await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] }); } catch { /* chrome:// pages etc. */ }
 }
 
-async function start(title) {
+async function start(title, library) {
+  if (!library) library = (await chrome.storage.local.get('library')).library || 'private';
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const guide = await api('/api/guides', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title, start_url: tab?.url || '' }),
+    body: JSON.stringify({ title, start_url: tab?.url || '', library }),
   });
   await setRec({ guideId: guide.id, title: guide.title, paused: false, steps: 0, failed: 0 });
   if (tab?.id) await ensureContentScript(tab.id);
@@ -90,7 +117,7 @@ async function stop() {
   updateBadge();
   if (rec) {
     const s = await settings();
-    chrome.tabs.create({ url: `${s.server_url.replace(/\/$/, '')}/app/#/guide/${rec.guideId}` });
+    chrome.tabs.create({ url: `${base(s)}/app/#/guide/${rec.guideId}` });
   }
   return rec;
 }
@@ -104,7 +131,9 @@ async function updateBadge() {
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === 'tm:events') { handleEvents(msg.evs, sender.tab); return; }
   const run = {
-    'tm:start': () => start(msg.title),
+    'tm:start': () => start(msg.title, msg.library),
+    'tm:login': () => login(msg.username, msg.password),
+    'tm:logout': () => logout(),
     'tm:stop': () => stop(),
     'tm:pause': async () => { const r = await getRec(); if (r) await setRec({ ...r, paused: !r.paused }); updateBadge(); return getRec(); },
     'tm:ping': () => api('/api/ping'),

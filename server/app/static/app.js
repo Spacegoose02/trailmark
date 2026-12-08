@@ -1,13 +1,15 @@
-// Trailmark editor: list guides, edit steps, reorder, AI polish, share and export.
+// Trailmark editor: sign-in, guide libraries, editing steps, AI polish, sharing, account and admin pages.
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 let token = localStorage.getItem('tm_token') || '';
+let me = null;
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k === 'class') el.className = v;
+    else if (k === 'value') el.value = v;
     else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
   }
   for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : String(k));
@@ -17,10 +19,10 @@ function h(tag, attrs = {}, ...kids) {
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     ...opts,
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(opts.headers || {}) },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(opts.headers || {}) },
     body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body,
   });
-  if (res.status === 401) { showLogin('That access token was not accepted.'); throw new Error('unauthorized'); }
+  if (res.status === 401 && !opts.public) { signedOut('You were signed out. Please sign in again.'); throw new Error('unauthorized'); }
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
   return res.json();
 }
@@ -37,35 +39,204 @@ function toast(msg, action) {
 
 const debounce = (fn, ms = 500) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const fmtDate = (ts) => new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const fmtWhen = (ts) => (ts ? new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'never');
 const absolute = (url) => new URL(url, location.origin).href;
+const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint ? h('small', { class: 'muted' }, hint) : null);
+const errBox = () => h('p', { class: 'err', hidden: true });
+const showErr = (box, e) => { box.textContent = e.message || e; box.hidden = false; };
 
-function showLogin(err) {
-  $('#logout').hidden = true;
-  const input = h('input', { type: 'password', placeholder: 'Access token', autocomplete: 'current-password' });
-  const go = async () => {
-    token = input.value.trim();
-    localStorage.setItem('tm_token', token);
-    try { await api('/api/ping'); route(); } catch { /* showLogin already re-rendered */ }
-  };
-  input.addEventListener('keydown', (e) => e.key === 'Enter' && go());
-  view.replaceChildren(h('div', { class: 'login' },
-    h('h1', {}, 'Sign in'),
-    h('p', { class: 'muted' }, 'Enter the access token set as TRAILMARK_TOKEN on your server.'),
-    err ? h('p', { style: 'color:#b42318' }, err) : null,
-    input, h('button', { class: 'primary', onclick: go }, 'Continue')));
-  input.focus();
+function useToken(t) { token = t; localStorage.setItem('tm_token', t); }
+
+function signedOut(msg) {
+  token = ''; me = null; localStorage.removeItem('tm_token');
+  location.hash = '#/';
+  showLogin(msg);
 }
 
+function authCard(title, lead, fields, button, onSubmit, err) {
+  const box = err || errBox();
+  const btn = h('button', { class: 'primary', type: 'submit' }, button);
+  const form = h('form', { class: 'login', onsubmit: async (e) => {
+    e.preventDefault(); box.hidden = true; btn.disabled = true;
+    try { await onSubmit(); } catch (x) { if (x.message !== 'unauthorized') showErr(box, x); } finally { btn.disabled = false; }
+  } }, h('h1', {}, title), lead ? h('p', { class: 'muted' }, lead) : null, ...fields, box, btn);
+  $('#nav').hidden = true;
+  view.replaceChildren(form);
+  form.querySelector('input')?.focus();
+}
+
+async function showLogin(msg) {
+  const st = await api('/api/auth', { public: true }).catch(() => ({ setup_needed: false }));
+  if (st.setup_needed) return showSetup();
+  const user = h('input', { autocomplete: 'username', required: true });
+  const pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const box = errBox();
+  if (msg) showErr(box, msg);
+  authCard('Sign in', 'Use the account your Trailmark admin set up for you.', [field('Username', user), field('Password', pass)], 'Sign in',
+    async () => {
+      const r = await api('/api/auth/login', { method: 'POST', public: true, body: { username: user.value, password: pass.value, device: browserName() } });
+      useToken(r.token); route();
+    }, box);
+}
+
+function showSetup() {
+  const key = h('input', { required: true, autocomplete: 'off' });
+  const user = h('input', { required: true, autocomplete: 'username', placeholder: 'e.g. jsmith' });
+  const name = h('input', { placeholder: 'Jamie Smith' });
+  const team = h('input', { placeholder: 'e.g. Service desk' });
+  const pass = h('input', { type: 'password', required: true, minlength: 10, autocomplete: 'new-password' });
+  authCard('Set up Trailmark', 'Create the first admin account. You can invite everyone else afterwards.', [
+    field('Setup key', key, 'Printed in the server log on first start: docker logs trailmark. It is also TRAILMARK_TOKEN if you set one.'),
+    field('Username', user), field('Your name', name), field('Team (optional)', team),
+    field('Password', pass, 'At least 10 characters.')], 'Create admin account',
+  async () => {
+    const r = await api('/api/auth/setup', { method: 'POST', public: true, body: { setup_key: key.value, username: user.value,
+      password: pass.value, display_name: name.value, team: team.value } });
+    useToken(r.token); location.hash = '#/admin'; route();
+  });
+}
+
+async function showInvite(code) {
+  let info;
+  try { info = await api(`/api/auth/invite/${code}`, { public: true }); } catch (e) {
+    $('#nav').hidden = true;
+    return view.replaceChildren(h('div', { class: 'login' }, h('h1', {}, 'Link expired'), h('p', { class: 'muted' }, e.message),
+      h('a', { href: '#/' }, 'Go to sign in')));
+  }
+  const pass = h('input', { type: 'password', required: true, minlength: 10, autocomplete: 'new-password' });
+  const again = h('input', { type: 'password', required: true, autocomplete: 'new-password' });
+  authCard(`Welcome, ${info.display_name}`, `Choose a password for your Trailmark account. Your username is ${info.username}.`,
+    [field('New password', pass, 'At least 10 characters.'), field('Repeat it', again)], 'Save password and sign in',
+    async () => {
+      if (pass.value !== again.value) throw new Error("The passwords don't match.");
+      const r = await api(`/api/auth/invite/${code}`, { method: 'POST', public: true, body: { password: pass.value, device: browserName() } });
+      useToken(r.token); location.hash = '#/'; route();
+    });
+}
+
+function browserName() {
+  const ua = navigator.userAgent;
+  const b = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+  return `Web: ${b}${os ? ' on ' + os : ''}`;
+}
+
+// ---------- Guide list: My guides / Shared, with a team filter ----------
+
 async function showList() {
-  const guides = await api('/api/guides');
+  const params = new URLSearchParams(location.hash.split('?')[1] || '');
+  const lib = params.get('lib') || 'all';
+  const team = params.get('team') || '';
+  const go = (l, t) => { const q = new URLSearchParams(); if (l !== 'all') q.set('lib', l); if (t) q.set('team', t); location.hash = `#/${q.toString() ? '?' + q : ''}`; };
+  const q = new URLSearchParams(); if (lib !== 'all') q.set('library', lib); if (team) q.set('team', team);
+  const [guides, teams] = await Promise.all([api(`/api/guides?${q}`), api('/api/teams')]);
+
+  const tab = (key, label) => h('button', { class: `tab${lib === key ? ' on' : ''}`, onclick: () => go(key, team) }, label);
+  const teamSel = h('select', { onchange: (e) => go(lib, e.target.value) }, h('option', { value: '' }, 'All teams'),
+    teams.map((t) => h('option', { value: t, selected: t === team }, t)));
   const grid = h('div', { class: 'grid' }, guides.map((g) => h('div', { class: 'gcard', onclick: () => (location.hash = `#/guide/${g.id}`) },
-    h('div', { class: 'cover', style: g.cover_url ? `background-image:url('${g.cover_url}')` : '' }),
-    h('div', { class: 'body' }, h('h3', {}, g.title), h('div', { class: 'muted' }, `${g.step_count} steps · ${fmtDate(g.updated_at)}`)))));
+    h('div', { class: 'cover', style: g.cover_url ? `background-image:url('${g.cover_url}')` : '' },
+      g.library === 'private' ? h('span', { class: 'pill' }, '🔒 Only you') : null),
+    h('div', { class: 'body' }, h('h3', {}, g.title),
+      h('div', { class: 'muted' }, `${g.step_count} step${g.step_count === 1 ? "" : "s"} · ${fmtDate(g.updated_at)}`),
+      h('div', { class: 'meta' }, g.owner_name ? h('span', {}, g.is_mine ? 'You' : g.owner_name) : null,
+        g.team ? h('span', { class: 'tag' }, g.team) : null)))));
+  const emptyText = lib === 'private' ? 'Nothing in your library yet. New recordings land here until you move them to Shared.'
+    : lib === 'shared' ? 'Nothing shared yet. Open one of your guides and switch it to Shared so the whole IT team can use it.'
+    : 'Start a recording, click through the task, then stop. Each click becomes a step with a screenshot.';
   view.replaceChildren(
     h('h1', {}, 'Guides'),
     h('p', { class: 'muted' }, 'Record a task with the Trailmark Windows app or browser extension, and it shows up here.'),
-    guides.length ? grid : h('div', { class: 'empty' }, h('h3', {}, 'No guides yet'),
-      h('p', { class: 'muted' }, 'Start a recording, click through the task, then stop. Each click becomes a step with a screenshot.')));
+    h('div', { class: 'tabs' }, tab('all', 'Everything'), tab('private', 'My guides'), tab('shared', 'Shared with everyone'),
+      h('span', { class: 'spacer' }), teams.length ? teamSel : null),
+    guides.length ? grid : h('div', { class: 'empty' }, h('h3', {}, 'No guides here'), h('p', { class: 'muted' }, emptyText)));
+}
+
+// ---------- Account: password and signed-in devices ----------
+
+async function showAccount() {
+  const info = await api('/api/me');
+  const devList = h('ul', { class: 'devices' });
+  const renderDevices = (devs) => devList.replaceChildren(...devs.map((d) => h('li', {},
+    h('div', {}, h('strong', {}, d.name), h('div', { class: 'muted' }, `Signed in ${fmtWhen(d.created_at)} · last used ${fmtWhen(d.last_used_at)}`)),
+    h('button', { class: 'danger', onclick: async () => {
+      await api(`/api/me/devices/${d.id}`, { method: 'DELETE' });
+      renderDevices((await api('/api/me')).devices); toast(`Signed out ${d.name}`);
+    } }, 'Sign out'))));
+  renderDevices(info.devices);
+  const cur = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const nw = h('input', { type: 'password', autocomplete: 'new-password', minlength: 10, required: true });
+  const box = errBox();
+  const pwForm = h('form', { class: 'panel', onsubmit: async (e) => {
+    e.preventDefault(); box.hidden = true;
+    try { await api('/api/me/password', { method: 'PUT', body: { current: cur.value, password: nw.value } }); cur.value = nw.value = ''; toast('Password changed'); }
+    catch (x) { showErr(box, x); }
+  } }, h('h2', {}, 'Change password'), field('Current password', cur), field('New password', nw, 'At least 10 characters.'), box,
+    h('button', { class: 'primary', type: 'submit' }, 'Change password'));
+  view.replaceChildren(
+    h('h1', {}, info.display_name),
+    h('p', { class: 'muted' }, `${info.username}${info.team ? ' · ' + info.team : ''}${info.is_admin ? ' · admin' : ''}`),
+    info.system ? h('p', { class: 'panel' }, 'You are using the server key. Create a personal account from the Users page and sign in with that instead.') : h('div', { class: 'cols' },
+      h('div', { class: 'panel' }, h('h2', {}, 'Signed-in devices'),
+        h('p', { class: 'muted' }, 'Every browser, Windows app and extension you sign in from gets its own key. Sign out one you no longer use.'), devList),
+      pwForm));
+}
+
+// ---------- Admin: invite and manage people ----------
+
+async function showAdmin() {
+  if (!me.is_admin) { location.hash = '#/'; return; }
+  const users = await api('/api/admin/users');
+  const teams = await api('/api/teams');
+  const teamList = h('datalist', { id: 'teams' }, teams.map((t) => h('option', { value: t })));
+  const linkBox = h('div', { class: 'invite-link', hidden: true });
+  const showLink = (who, url) => {
+    linkBox.hidden = false;
+    linkBox.replaceChildren(h('div', {}, h('strong', {}, `Send this link to ${who}`),
+      h('div', { class: 'muted' }, 'It works once and expires in 7 days. They choose their own password.')),
+      h('code', {}, url), h('button', { onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copied')) }, 'Copy link'));
+  };
+
+  const uname = h('input', { required: true, placeholder: 'jsmith', autocomplete: 'off' });
+  const dname = h('input', { placeholder: 'Jamie Smith' });
+  const team = h('input', { list: 'teams', placeholder: 'e.g. Networking' });
+  const isAdmin = h('input', { type: 'checkbox' });
+  const box = errBox();
+  const add = h('form', { class: 'panel add-user', onsubmit: async (e) => {
+    e.preventDefault(); box.hidden = true;
+    try {
+      const r = await api('/api/admin/users', { method: 'POST', body: { username: uname.value, display_name: dname.value, team: team.value, is_admin: isAdmin.checked } });
+      await showAdmin(); window.__showLink(r.user.display_name, r.invite_url);
+    } catch (x) { showErr(box, x); }
+  } }, h('h2', {}, 'Add someone'),
+    h('div', { class: 'row4' }, field('Username', uname), field('Name', dname), field('Team', team),
+      h('label', { class: 'check' }, isAdmin, 'Admin')), box, h('button', { class: 'primary', type: 'submit' }, 'Create invite link'), teamList);
+
+  const row = (u) => {
+    const patch = async (body) => { try { await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body }); toast('Saved'); } catch (x) { toast(x.message); showAdmin(); } };
+    const teamIn = h('input', { list: 'teams', value: u.team, onchange: (e) => patch({ team: e.target.value }) });
+    return h('tr', { class: u.disabled ? 'off' : '' },
+      h('td', {}, h('strong', {}, u.display_name), h('div', { class: 'muted' }, u.username)),
+      h('td', {}, teamIn),
+      h('td', {}, u.disabled ? h('span', { class: 'tag grey' }, 'Disabled') : u.invite_pending ? h('span', { class: 'tag amber' }, 'Invite sent')
+        : h('span', { class: 'tag green' }, 'Active')),
+      h('td', {}, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: u.is_admin, disabled: u.id === me.id,
+        onchange: (e) => patch({ is_admin: e.target.checked }) }), 'Admin')),
+      h('td', { class: 'actions' },
+        h('button', { title: 'A new sign-up link. Use it if someone forgot their password. Signs them out everywhere.', onclick: async () => {
+          const r = await api(`/api/admin/users/${u.id}/invite`, { method: 'POST' }); showLinkAgain(u.display_name, r.invite_url);
+        } }, u.invite_pending ? 'New invite link' : 'Reset password'),
+        u.id === me.id ? null : h('button', { class: u.disabled ? '' : 'danger', onclick: async () => { await patch({ disabled: !u.disabled }); showAdmin(); } },
+          u.disabled ? 'Enable' : 'Disable')));
+  };
+  view.replaceChildren(
+    h('h1', {}, 'People'),
+    h('p', { class: 'muted' }, 'Everyone gets a private library and can share guides with the whole team. Teams are just labels for filtering.'),
+    add, linkBox,
+    h('table', { class: 'users' }, h('thead', {}, h('tr', {}, ['Person', 'Team', 'Status', 'Role', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, users.map(row))));
+  function showLinkAgain(who, url) { showLink(who, url); linkBox.scrollIntoView({ block: 'center' }); }
+  window.__showLink = showLinkAgain;
 }
 
 async function showGuide(id) {
@@ -88,8 +259,10 @@ async function showGuide(id) {
     polishBtn.disabled = true; polishBtn.textContent = 'Polishing…'; progress.hidden = false;
     try {
       let job = await api(`/api/guides/${id}/polish`, { method: 'POST' });
-      while (job.status === 'running') {
+      while (job.status === 'running' || job.status === 'queued') {
         progress.firstChild.style.width = `${(100 * job.done) / job.total}%`;
+        polishBtn.textContent = job.status === 'queued' ? 'Waiting for the AI…'
+          : job.others ? `Polishing (sharing the AI with ${job.others} other${job.others > 1 ? 's' : ''})…` : 'Polishing…';
         await new Promise((r) => setTimeout(r, 1200));
         job = await api(`/api/jobs/${job.id}`);
       }
@@ -238,13 +411,32 @@ async function showGuide(id) {
     return card;
   }
 
-  const delGuide = h('button', { class: 'danger ghost', onclick: async () => {
+  // Where the guide lives: the author's private library or the shared one. Teams are labels for filtering.
+  function libraryRow() {
+    const mine = g.is_mine || me.system;
+    const lib = h('select', { disabled: !mine, title: mine ? '' : 'Only the person who made this guide can move it',
+      onchange: async (e) => {
+        try { g = await api(`/api/guides/${id}`, { method: 'PATCH', body: { library: e.target.value } });
+          toast(g.library === 'shared' ? 'Shared with everyone' : 'Moved to your private library'); }
+        catch (x) { toast(x.message); e.target.value = g.library; }
+      } },
+      h('option', { value: 'private', selected: g.library === 'private' }, '🔒 Only me'),
+      h('option', { value: 'shared', selected: g.library === 'shared' }, '👥 Shared with everyone'));
+    const team = h('input', { list: 'guide-teams', value: g.team || '', placeholder: 'No team', size: 14,
+      onchange: (e) => api(`/api/guides/${id}`, { method: 'PATCH', body: { team: e.target.value } }).then(() => toast('Team saved')) });
+    const dl = h('datalist', { id: 'guide-teams' });
+    api('/api/teams').then((ts) => dl.replaceChildren(...ts.map((t) => h('option', { value: t }))));
+    return h('div', { class: 'libline' }, lib, h('span', { class: 'muted' }, 'Team'), team, dl,
+      g.owner ? h('span', { class: 'muted' }, `Recorded by ${g.is_mine ? 'you' : g.owner.display_name}`) : null);
+  }
+
+  const delGuide = !g.can_delete ? h('span') : h('button', { class: 'danger ghost', onclick: async () => {
     if (!confirm(`Delete "${g.title}" and all its screenshots? This can't be undone.`)) return;
     await api(`/api/guides/${id}`, { method: 'DELETE' }); location.hash = '#/';
   } }, 'Delete guide');
   view.replaceChildren(
     h('div', { class: 'crumbs' }, h('a', { href: '#/', class: 'muted', style: 'text-decoration:none' }, '← All guides'), delGuide),
-    title, desc,
+    title, desc, libraryRow(),
     h('div', { class: 'toolbar' },
       polishBtn, progress,
       h('span', { class: 'spacer' }),
@@ -259,18 +451,34 @@ async function showGuide(id) {
   render();
 }
 
+
 async function route() {
+  const inv = location.hash.match(/^#\/invite\/([\w-]+)/);
+  if (inv) return showInvite(inv[1]);
   if (!token) return showLogin();
-  $('#logout').hidden = false;
+  if (!me) {
+    try { me = (await api('/api/ping')).user; } catch { return; }
+  }
+  $('#nav').hidden = false;
+  $('#who').textContent = me.display_name;
+  $('#admin-link').hidden = !me.is_admin;
   api('/api/ai').then((a) => {
     const b = $('#ai-badge');
     b.hidden = false;
     b.textContent = a.provider === 'none' ? 'AI off' : `AI: ${a.model}`;
   }).catch(() => {});
   const m = location.hash.match(/^#\/guide\/(\w+)/);
-  try { m ? await showGuide(m[1]) : await showList(); } catch (e) { if (e.message !== 'unauthorized') toast(e.message); }
+  try {
+    if (m) await showGuide(m[1]);
+    else if (location.hash.startsWith('#/account')) await showAccount();
+    else if (location.hash.startsWith('#/admin')) await showAdmin();
+    else await showList();
+  } catch (e) { if (e.message !== 'unauthorized') toast(e.message); }
 }
 
-$('#logout').onclick = () => { localStorage.removeItem('tm_token'); token = ''; showLogin(); };
+$('#logout').onclick = async () => {
+  await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  signedOut();
+};
 window.addEventListener('hashchange', route);
 route();
