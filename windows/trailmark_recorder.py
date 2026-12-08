@@ -31,10 +31,13 @@ from PIL import Image, ImageDraw
 from pynput import keyboard, mouse
 import pystray
 
+import capture_geometry as geo
+import winapi as win
+
 APP = "Trailmark"
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP
 CONFIG_FILE = CONFIG_DIR / "config.json"
-DEFAULTS = {"server_url": "http://localhost:8080", "token": "", "record_typed_values": True}
+DEFAULTS = {"server_url": "http://localhost:8080", "token": "", "record_typed_values": True, "capture_mode": "screen"}
 
 ROLE_BY_TYPE = {
     "ButtonControl": "button", "SplitButtonControl": "button", "HyperlinkControl": "link",
@@ -95,8 +98,8 @@ class Server:
         r.raise_for_status()
         return r.json()
 
-    def create_guide(self, title):
-        r = requests.post(f"{self.base}/api/guides", json={"title": title}, headers=self._h(), timeout=15)
+    def create_guide(self, title, library="private"):
+        r = requests.post(f"{self.base}/api/guides", json={"title": title, "library": library}, headers=self._h(), timeout=15)
         r.raise_for_status()
         return r.json()
 
@@ -118,7 +121,8 @@ class Recorder:
         self.paused = False
         self.events = queue.Queue()     # raw input from the hooks
         self.uploads = queue.Queue()    # finished steps waiting to be sent
-        self.typing = None              # {"control": info, "chars": [], "shot": ...}
+        self.typing = None              # {"target": ..., "chars": [], "x", "y"} while typing into a field
+        self.mode, self.hwnd, self.pid, self.region, self.ignored = "screen", None, None, None, 0
         self.mods = set()
         self.failed = 0
         threading.Thread(target=self._capture_loop, daemon=True).start()
@@ -149,8 +153,13 @@ class Recorder:
             self.mods.discard(name.split("_")[0])
 
     # ----- control
-    def start(self, title):
-        self.guide = self.server.create_guide(title)
+    def start(self, title, mode="screen", hwnd=None, region=None, library="private"):
+        """mode: "screen" (monitor under the pointer), "window" (only the app window `hwnd`),
+        or "region" (only the screen rectangle `region`)."""
+        self.mode, self.hwnd, self.region = mode, hwnd, region
+        self.pid = win.window_pid(hwnd) if hwnd else None
+        self.ignored = 0
+        self.guide = self.server.create_guide(title, library)
         self.paused = False
         self.typing = None
         self.failed = 0
@@ -180,17 +189,29 @@ class Recorder:
                 finally:
                     self.events.task_done()
 
-    def _screenshot(self, x, y):
+    def _rect_for(self, x, y):
+        """The area to photograph for an action at (x, y), or None when it is outside the chosen app/region."""
         with mss.mss() as sct:
-            mon = next((m for m in sct.monitors[1:] if m["left"] <= x < m["left"] + m["width"]
-                        and m["top"] <= y < m["top"] + m["height"]), sct.monitors[1])
-            shot = sct.grab(mon)
+            monitors = sct.monitors[1:]
+        window = popup = None
+        if self.mode == "window":
+            window = win.window_rect(self.hwnd)
+            if window is None:
+                return None  # the app was closed or minimised
+            root = win.root_window_at(x, y)
+            if root and root != self.hwnd and win.window_pid(root) == self.pid:
+                popup = win.window_rect(root)  # the app's own menu, dropdown or dialog
+        return geo.capture_rect(self.mode, x, y, monitors, window=window, popup=popup, region=self.region)
+
+    def _grab(self, rect):
+        with mss.mss() as sct:
+            shot = sct.grab(rect)
         img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=85)
-        return buf.getvalue(), mon
+        return buf.getvalue()
 
-    def _describe_control(self, c, mon):
+    def _describe_control(self, c, area):
         if c is None:
             return {}, "", ""
         label, node = "", c
@@ -213,7 +234,7 @@ class Recorder:
             except Exception:
                 pass
         r = c.BoundingRectangle
-        rect = {"x": r.left - mon["left"], "y": r.top - mon["top"], "w": r.width(), "h": r.height()}
+        rect = geo.local_box(area, geo.from_ltrb(r.left, r.top, r.right, r.bottom))
         try:
             top = c.GetTopLevelControl()
             window = top.Name if top else ""
@@ -229,23 +250,37 @@ class Recorder:
             pass
         return target, window, proc
 
-    def _base_event(self, kind, target, window, proc, mon):
-        return {"kind": kind, "target": target, "vw": mon["width"], "vh": mon["height"],
+    def _base_event(self, kind, target, window, proc, area):
+        return {"kind": kind, "target": target, "vw": area["width"], "vh": area["height"],
                 "page_title": window or proc, "url": f"app://{proc}" if proc else ""}
 
     def _handle_click(self, x, y, right):
-        jpeg, mon = self._screenshot(x, y)
+        area = self._rect_for(x, y)
+        if area is None:
+            self.ignored += 1
+            return
+        jpeg = self._grab(area)   # photograph first, before the click changes the screen
         c = uia.ControlFromPoint(x, y)
         if c is not None and c.ProcessId == os.getpid():
             return  # our own tray menu or dialogs
-        target, window, proc = self._describe_control(c, mon)
-        ev = self._base_event("click", target, window, proc, mon)
-        ev.update(click_x=x - mon["left"], click_y=y - mon["top"])
+        target, window, proc = self._describe_control(c, area)
+        ev = self._base_event("click", target, window, proc, area)
+        lx, ly = geo.to_local(area, x, y)
+        ev.update(click_x=lx, click_y=ly)
         if right:
             ev["text"] = f"Right-click **{target['label']}**" if target.get("label") else "Right-click the highlighted area"
         self._queue(ev, jpeg)
 
+    def _in_scope_for_keys(self):
+        """Keys count only when the chosen app is in front (window mode)."""
+        if self.mode != "window":
+            return True
+        fg = win.foreground_window()
+        return bool(fg) and win.window_pid(fg) == self.pid
+
     def _handle_key(self, key, mods):
+        if not self._in_scope_for_keys():
+            return
         char = getattr(key, "char", None)
         if mods & {"ctrl", "alt", "cmd"}:
             if char and ord(char[0]) < 32:   # Ctrl+S arrives as '\x13'
@@ -277,11 +312,11 @@ class Recorder:
             if c is not None and c.ProcessId == os.getpid():
                 return
             x, y = (c.BoundingRectangle.xcenter(), c.BoundingRectangle.ycenter()) if c else (0, 0)
-            with mss.mss() as sct:
-                mon = next((m for m in sct.monitors[1:] if m["left"] <= x < m["left"] + m["width"]
-                            and m["top"] <= y < m["top"] + m["height"]), sct.monitors[1])
-            target, window, proc = self._describe_control(c, mon)
-            self.typing = {"target": target, "window": window, "proc": proc, "mon": mon, "chars": [], "x": x, "y": y}
+            area = self._rect_for(x, y)
+            if area is None:
+                return  # typing outside the chosen app/region
+            target, window, proc = self._describe_control(c, area)
+            self.typing = {"target": target, "window": window, "proc": proc, "chars": [], "x": x, "y": y}
         self.typing["chars"].append(char)
 
     def _flush_typing(self, pressed_enter=False):
@@ -293,8 +328,11 @@ class Recorder:
         value = "".join(t["chars"])
         if not value.strip() and not pressed_enter:
             return
-        jpeg, _ = self._screenshot(t["x"], t["y"])
-        ev = self._base_event("type", t["target"], t["window"], t["proc"], t["mon"])
+        area = self._rect_for(t["x"], t["y"])
+        if area is None:
+            return
+        jpeg = self._grab(area)
+        ev = self._base_event("type", t["target"], t["window"], t["proc"], area)
         ev["pressed_enter"] = pressed_enter
         if self.cfg.get("record_typed_values", True) and t["target"].get("field_type") != "password":
             ev["value"] = value
@@ -322,13 +360,95 @@ class Recorder:
 
 # ---------------------------------------------------------------- dialogs (tkinter)
 
-def ask_title() -> str | None:
+def start_dialog(cfg: dict) -> dict | None:
+    """Ask what to record and how much of the screen to capture. Returns
+    {title, mode, hwnd, library} or None if cancelled."""
     import tkinter as tk
-    from tkinter import simpledialog
-    root = tk.Tk(); root.withdraw(); root.attributes("-topmost", True)
-    title = simpledialog.askstring(APP, "What task are you recording?\n(e.g. Submit an expense report)", parent=root)
-    root.destroy()
-    return title
+    from tkinter import ttk
+
+    windows = win.app_windows(process_name)
+    root = tk.Tk(); root.title(f"{APP}: new recording"); root.attributes("-topmost", True); root.resizable(False, False)
+    frm = ttk.Frame(root, padding=16); frm.pack(fill="both")
+    title = tk.StringVar(); mode = tk.StringVar(value=cfg.get("capture_mode", "screen"))
+    library = tk.StringVar(value=cfg.get("library", "private"))
+    ttk.Label(frm, text="What task are you recording?").grid(row=0, column=0, columnspan=2, sticky="w")
+    entry = ttk.Entry(frm, textvariable=title, width=52); entry.grid(row=1, column=0, columnspan=2, pady=(2, 12), sticky="we")
+    ttk.Label(frm, text="Capture").grid(row=2, column=0, columnspan=2, sticky="w")
+    for i, m in enumerate(geo.MODES):
+        ttk.Radiobutton(frm, text=geo.MODE_LABELS[m], value=m, variable=mode).grid(row=3 + i, column=0, columnspan=2, sticky="w")
+    lb = tk.Listbox(frm, height=8, width=60, exportselection=False)
+    for w_ in windows:
+        lb.insert("end", f"{w_['title'][:60]}   ({w_['app']})")
+    if windows:
+        lb.selection_set(0)
+    lb.grid(row=6, column=0, columnspan=2, pady=(4, 4), sticky="we")
+    hint = ttk.Label(frm, foreground="#667085"); hint.grid(row=7, column=0, columnspan=2, sticky="w")
+    ttk.Label(frm, text="Save to").grid(row=8, column=0, sticky="w", pady=(10, 0))
+    ttk.Combobox(frm, textvariable=library, state="readonly", values=["private", "shared"], width=12).grid(
+        row=8, column=1, sticky="w", pady=(10, 0))
+    result = {}
+
+    def sync(*_):
+        m = mode.get()
+        lb.configure(state="normal" if m == "window" else "disabled")
+        hint.configure(text={"screen": "Each step shows the whole monitor you clicked on.",
+                             "window": "Only clicks in this app are recorded; steps show just its window.",
+                             "region": "After Start, drag over the area to record. Clicks outside it are ignored."}[m])
+
+    def go(*_):
+        m = mode.get()
+        if m == "window" and not lb.curselection():
+            hint.configure(text="Pick the app to record."); return
+        result.update(title=title.get().strip(), mode=m, library=library.get(),
+                      hwnd=windows[lb.curselection()[0]]["hwnd"] if m == "window" else None)
+        root.destroy()
+
+    mode.trace_add("write", sync); sync()
+    btns = ttk.Frame(frm); btns.grid(row=9, column=0, columnspan=2, sticky="e", pady=(14, 0))
+    ttk.Button(btns, text="Cancel", command=root.destroy).pack(side="left", padx=4)
+    ttk.Button(btns, text="Start recording", command=go).pack(side="left")
+    root.bind("<Return>", go); root.bind("<Escape>", lambda _: root.destroy())
+    entry.focus_set()
+    root.mainloop()
+    return result or None
+
+
+def select_region() -> dict | None:
+    """Dim every monitor and let the person drag a rectangle. Returns it in screen pixels, or None (Esc)."""
+    import tkinter as tk
+    with mss.mss() as sct:
+        desk = sct.monitors[0]
+    root = tk.Tk(); root.overrideredirect(True); root.attributes("-topmost", True); root.attributes("-alpha", 0.35)
+    root.geometry(f"{desk['width']}x{desk['height']}+{desk['left']}+{desk['top']}")
+    cv = tk.Canvas(root, bg="black", highlightthickness=0, cursor="crosshair"); cv.pack(fill="both", expand=True)
+    cv.create_text(desk["width"] // 2, 40, fill="white", font=("Segoe UI", 16),
+                   text="Drag over the area to record.  Esc to cancel.")
+    state = {"start": None, "box": None, "rect": None}
+
+    def down(e):
+        state["start"] = (e.x_root, e.y_root)
+        state["box"] = cv.create_rectangle(e.x, e.y, e.x, e.y, outline="#f25c2a", width=3)
+
+    def move(e):
+        if state["start"]:
+            x0, y0 = state["start"]
+            cv.coords(state["box"], x0 - desk["left"], y0 - desk["top"], e.x, e.y)
+
+    def up(e):
+        if not state["start"]:
+            return
+        x0, y0 = state["start"]
+        state["rect"] = geo.normalize_drag(x0, y0, e.x_root, e.y_root)
+        if state["rect"]:
+            root.destroy()
+        else:  # too small: try again
+            cv.delete(state["box"]); state["start"] = None
+
+    cv.bind("<ButtonPress-1>", down); cv.bind("<B1-Motion>", move); cv.bind("<ButtonRelease-1>", up)
+    root.bind("<Escape>", lambda _: root.destroy())
+    root.focus_force()
+    root.mainloop()
+    return state["rect"]
 
 
 def settings_dialog(cfg: dict, on_save):
@@ -424,21 +544,33 @@ class TrayApp:
                 msg = "Recording saved. Opening the editor…"
                 if self.rec.failed:
                     msg += f" ({self.rec.failed} steps failed to upload)"
+                if self.rec.ignored:
+                    msg += f" Ignored {self.rec.ignored} clicks outside the chosen area."
                 self.notify(msg)
                 webbrowser.open(f"{self.cfg['server_url'].rstrip('/')}/app/#/guide/{guide['id']}")
             else:
                 if not self.cfg["token"] and not self.cfg["server_url"]:
                     return self.settings()
-                title = ask_title()
-                if title is None:
+                choice = start_dialog(self.cfg)
+                if not choice:
                     return
+                self.cfg.update(capture_mode=choice["mode"], library=choice["library"])
+                save_config(self.cfg)
+                region = None
+                if choice["mode"] == "region":
+                    region = select_region()
+                    if not region:
+                        return
+                elif choice["mode"] == "window":
+                    win.bring_to_front(choice["hwnd"])
                 try:
-                    self.rec.start(title.strip())
+                    self.rec.start(choice["title"], choice["mode"], choice["hwnd"], region, choice["library"])
                 except Exception as e:
                     self.notify(f"Couldn't reach your Trailmark server: {e}. Check Settings.")
                     return
                 self.refresh()
-                self.notify("Recording. Click through your task, then press Ctrl+Alt+R to stop.")
+                where = {"screen": "", "window": " (only this app)", "region": " (only the selected area)"}[choice["mode"]]
+                self.notify(f"Recording{where}. Click through your task, then press Ctrl+Alt+R to stop.")
         finally:
             self.busy.release()
 

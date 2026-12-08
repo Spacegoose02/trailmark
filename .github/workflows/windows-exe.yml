@@ -26,9 +26,12 @@ jobs:
       - name: Build Trailmark.exe
         working-directory: windows
         run: pyinstaller --noconfirm --onefile --windowed --name Trailmark --icon icon.ico --hidden-import pystray._win32 --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 trailmark_recorder.py
-      - name: Smoke test imports
+      - name: Tests and Windows API smoke test
         working-directory: windows
-        run: python -c "import ast,sys; ast.parse(open('trailmark_recorder.py').read()); import mss, uiautomation, pystray, pynput; print('ok')"
+        run: |
+          pip install pytest==8.*
+          pytest -q tests
+          python -c "import winapi, trailmark_recorder as t; ws = winapi.app_windows(t.process_name); print(len(ws), 'windows'); [print(w['title'], winapi.window_rect(w['hwnd'])) for w in ws[:5]]"
       - uses: actions/upload-artifact@v4
         with:
           name: Trailmark-windows
