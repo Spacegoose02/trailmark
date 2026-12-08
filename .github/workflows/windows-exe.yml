@@ -2,6 +2,7 @@ name: Build Windows recorder
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
     paths: ["windows/**", ".github/workflows/windows-exe.yml"]
   pull_request:
