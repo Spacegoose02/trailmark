@@ -7,6 +7,14 @@ Every recording lands here, newest first. Tabs switch between everything you can
 
 ![Guide library](images/library-everything.png)
 
+**Search** looks through titles, summaries, every step and every tip. Each word has to appear somewhere in the
+guide, and the first matching step shows under the title.
+
+![Searching the library](images/library-search.png)
+
+**Folders** keep related guides together. Type a folder name under a guide's title (use `/` for subfolders, e.g.
+`Accounts/Passwords`), then pick it from **All folders** on the list. A folder includes its subfolders.
+
 ## Editor
 
 ![Editor](images/editor.png)
@@ -27,10 +35,23 @@ A step with a tip:
 
 ![Step with tip](images/editor-step-tip.png)
 
-## Blur private information
+## Find private information
 
-Screenshots often show names, emails, customer data or account numbers. Click **Blur area** under a step, then drag
-over anything private. Each box is pixelated and blurred on the server, so the original is never shown again:
+**🔍 Find private info** reads every screenshot (OCR on the server, nothing goes to the AI) and marks what looks
+private with dashed red boxes: email addresses, phone numbers, ID and account numbers, IP addresses, anything typed
+during the recording, and the full names of people with a Trailmark account. Hover a box to see why it was picked.
+**Blur N found** under a step (or **Blur all** in the message) blurs them; **Ignore** drops the suggestions.
+
+![Suggested blur boxes](images/editor-find-private.png)
+
+It can't know everything (a customer name in a table, say), so still look over the screenshots. An admin can make
+this automatic for every new screenshot, and add words to always look for: see
+[Server setup](server-setup.md#settings-env).
+
+## Blur, arrows, boxes, text and crop
+
+Screenshots often show names, emails, customer data or account numbers. Click **✏️ Draw & blur** under a step,
+choose **Blur**, then drag over anything private. Each box is pixelated and blurred on the server, so the original is never shown again:
 not on the share page, in PDF/HTML/Markdown exports, in Racky, or to the AI model. **Remove blur (n)** takes the
 boxes off again (the original is kept on the server so you can undo).
 
@@ -41,6 +62,13 @@ Dragging a box (the dashed outline means blur mode is on):
 After saving, the note text is unreadable everywhere:
 
 ![Blurred area](images/editor-blur-done.png)
+
+The same toolbar draws on the screenshot: **Arrow** (drag from the tail to the point), **Box**, and **Text** (click
+where the label goes), in the colour you pick, plus **Undo last drawing** and **Clear drawings**. **Crop** keeps
+only the part you drag over; **Remove crop** brings the whole picture back. Blur is always applied first, so a crop
+or a drawing never uncovers it.
+
+![Arrow, text label and crop](images/editor-draw-comment.png)
 
 Blurring changes the picture only. If the step text quotes what was typed (`` Type `...` into ``), edit the text
 too, or turn off "Include what I type" in the recorder settings.
@@ -65,16 +93,61 @@ When it finishes, an **Undo** button puts everything back as it was. The badge i
 server uses. (These docs show the button and progress only; the wording depends on your model, so try it on your own
 recordings.)
 
+## Comments
+
+**💬** under a step opens comments on that step; **💬 Comments** above the steps is for the whole guide. Anyone who
+can see the guide can comment and resolve, so a colleague can ask "is this still the new menu?" and the author can
+fix it and resolve it. Only the writer or an admin deletes a comment. The button turns orange while there are open
+comments.
+
+## History
+
+**🕘 History** lists earlier versions: Trailmark saves a copy before edits (at most every 10 minutes) and always
+before AI polish, deleting a step, replacing a picture or restoring. **Restore** brings back the text, order, tips,
+blur, drawings and crops, and deleted steps with their screenshots. Restoring saves the current version first, so it
+can be undone too. **Delete** on a step also offers **Undo** straight away.
+
+![History](images/editor-history.png)
+
+## Translate
+
+**🌐 Translate** makes a linked copy of the guide in another language with the AI. Screenshots, blur and drawings
+carry over (text labels drawn on screenshots are translated too). Button and field names in `**bold**` stay as they
+appear in the app, because the app itself isn't translated. The copy is a normal guide you can edit; the original
+shows **Also in: Spanish**, the share pages link to each other, and if the original changes later the translation
+offers **Update translation**.
+
+![Comments, history, translation](images/editor-top.png)
+
 ## Share
 
 **Copy link** gives a read-only page anyone with the link can open, no sign-in:
 
 ![Shared guide page](images/share-page.png)
 
-From that page (or the editor) people can:
+The editor shows how many times the link was opened (👁, also counted for embeds and Pages).
+
+From that page (or **Download…** in the editor) people can:
+- **▶ Guide me**: follow the guide on screen in the real app, with the browser extension. See
+  [Guide me](extension.md#guide-me-follow-a-guide-on-screen).
 - **Save as PDF**: the browser's print dialog, with a print layout (one step never splits across pages).
   Example: [example-guide.pdf](example-guide.pdf).
 - **Download HTML**: one self-contained file with the screenshots inside; works offline and can be emailed.
+- **Word**: a `.docx` with numbered steps, tips and screenshots, to edit further or attach to a change request.
 - **Markdown**: a zip with `README.md` and an `images/` folder, for wikis and repos.
+
+**Embed** copies an `<iframe>` for SharePoint, Confluence, Notion or any page that takes HTML. The embedded view is
+compact, always shows the latest version, and links to the full guide.
+
+## Pages: several guides in one document
+
+**Pages** (top bar) gathers guides into one document with headings, notes and a table of contents, for things like a
+new-starter pack or a runbook. Add guides you can see, **+ Heading** and **+ Text**, and order them with ↑ ↓. A page
+is private until you share it, like a guide, and has its own link and PDF. It always shows the guides as they are
+now.
+
+![Page editor](images/page-editor.png)
+
+![A shared page](images/page-share.png)
 
 To publish into Racky instead, see [Racky integration](racky.md).

@@ -11,7 +11,13 @@ Record a task once and get a step-by-step how-to guide with screenshots, ready f
   your GPU to clean up the wording.
 - **Racky**: publish guides as Racky notes and doc-site pages, kept in sync.
 - **Accounts**: everyone signs in with their own account; private "My guides" plus one shared library, with team tags.
-- **Privacy**: blur names, emails or numbers in any screenshot; passwords are never recorded.
+- **Privacy**: **Find private info** spots emails, phone and ID numbers, IP addresses and names in screenshots
+  (OCR on your server) and blurs them; blur by hand too; passwords are never recorded.
+- **Editing**: arrows, boxes, text labels and crop on screenshots; comments; full version history; AI polish and
+  AI translation into linked copies.
+- **Finding and sharing**: search every step, folders, view counts, Word/PDF/HTML/Markdown, embeds for wikis, and
+  **Pages** that gather several guides into one document.
+- **Guide me**: with the extension, a guide plays over the real web app and points at each thing to click.
 
 ```
  Windows app ─┐                     ┌─ Editor (/app/)

@@ -40,14 +40,25 @@ instead of adding one.
 
 | Method | Path | |
 |---|---|---|
-| GET | `/api/guides` | `?library=private\|shared&team=...`. Shared guides plus your own private ones |
-| GET / PATCH / DELETE | `/api/guides/{id}` | `PATCH { title?, description?, team?, library? }`. Only the author moves a guide between libraries; only the author or an admin deletes it. Someone else's private guide is a 404 |
-| PATCH / DELETE | `/api/steps/{id}` | `PATCH { text?, tip?, highlight?, redactions? }`. `redactions` is the full list of blur boxes, as fractions of the image: `[{ x, y, w, h }]` |
+| GET | `/api/guides` | `?library=private\|shared&team=...&folder=...&q=...`. Shared guides plus your own private ones. `q` searches titles, summaries, steps and tips (every word must match); `folder` includes subfolders |
+| GET | `/api/folders` | Folder names in use on guides you can see |
+| GET / PATCH / DELETE | `/api/guides/{id}` | `PATCH { title?, description?, team?, folder?, library? }`. Only the author moves a guide between libraries; only the author or an admin deletes it. Someone else's private guide is a 404 |
+| PATCH / DELETE | `/api/steps/{id}` | `PATCH { text?, tip?, highlight?, redactions?, annotations?, crop?, clear_crop? }`. `redactions` is the full list of blur boxes, as fractions of the original image: `[{ x, y, w, h }]`. `annotations` is the full list of drawings: `{ type: "box", x, y, w, h }`, `{ type: "arrow", x1, y1, x2, y2 }` or `{ type: "text", x, y, text }`, each with `color` (`orange`, `red`, `blue`, `green`, `black`). `crop` is `{ x, y, w, h }` |
 | PUT | `/api/steps/{id}/screenshot` | multipart `screenshot` (any image): replace the picture |
 | POST | `/api/guides/{id}/steps/manual` | `{ text, after? }`: a written step, after step `after` (or at the end) |
 | PUT | `/api/guides/{id}/order` | `{ step_ids: [...] }` |
 | PUT | `/api/guides/{id}/bulk` | `{ title?, description?, steps: [{ id, text, tip }] }` |
 | POST | `/api/guides/{id}/polish` | Start AI polish → job (`status` `queued` → `running` → `done`/`error`, `others` = other guides sharing the AI). Polishing a guide that is already running returns that job. `GET /api/jobs/{job_id}` for progress (`before` holds the undo data) |
+| POST | `/api/guides/{id}/redact/suggest` | OCR every screenshot → `{ steps: [{ step_id, boxes: [{ x, y, w, h, reason, text }] }], total }`. Changes nothing; send accepted boxes as `redactions` |
+| GET | `/api/privacy` | `{ ocr, auto }`: whether text recognition is installed and automatic blur is on |
+| POST | `/api/guides/{id}/translate` | `{ language }` → job (as polish). Creates or updates a linked copy; the job's `guide_id` is the copy |
+| GET | `/api/guides/{id}/stats` | Views: `{ total, last_30_days, days: [{ day, views }] }` |
+| GET | `/api/guides/{id}/versions` | Saved versions, newest first |
+| POST | `/api/guides/{id}/versions/{version_id}/restore` | Restore one (the current state is saved first) |
+| GET / POST | `/api/guides/{id}/comments` | List / `{ body, step_id? }` |
+| PATCH / DELETE | `/api/comments/{id}` | `{ resolved }` / delete (writer or admin) |
+| GET / POST | `/api/pages` | Pages you can see / `{ title, description?, library?, items? }` |
+| GET / PATCH / DELETE | `/api/pages/{id}` | `items` is the whole list: `{ type: "heading" \| "text", text }` or `{ type: "guide", guide_id }` |
 | GET | `/api/integrations` | `{ ai, racky }` |
 | POST / DELETE | `/api/guides/{id}/racky` | Publish (`{ force? }`; 409 if edited in Racky) / unlink |
 
@@ -55,7 +66,10 @@ instead of adding one.
 
 | Path | |
 |---|---|
-| `/g/{share_id}` | Guide page (`?print=1` opens the print dialog) |
+| `/g/{share_id}` | Guide page (`?print=1` opens the print dialog, `?embed=1` is the compact view for iframes) |
+| `/g/{share_id}/guide.json` | The guide as data, for Guide me |
+| `/g/{share_id}/export.docx` | Word document |
+| `/p/{share_id}` | A Page (`?print=1` opens the print dialog) |
 | `/g/{share_id}/img/{step_id}.jpg` | Screenshot (highlighted unless turned off) |
 | `/g/{share_id}/export.html` | Self-contained HTML download |
 | `/g/{share_id}/export.md.zip` | Markdown + images |

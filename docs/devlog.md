@@ -2,6 +2,53 @@
 
 What was built, why, and what broke along the way. Newest first.
 
+## 2026-12-10: closing the gaps with Scribe
+
+Compared Trailmark with Scribe, Tango and iorad, then built everything on the list.
+
+**Search and folders.** `GET /api/guides?q=` matches every word against titles, summaries, step text and tips (SQL
+`LIKE` with escaped wildcards; private guides of others stay invisible). Folders are labels with `/` for subfolders;
+filtering a folder includes its subfolders.
+
+**Drawing and crop.** Steps have `annotations` (arrows, boxes, text labels) and a `crop`, all as fractions of the
+original picture. The render order is blur, click highlight, drawings, crop, so nothing drawn or cropped can uncover
+a blurred area, and coordinates never depend on the crop. The editor converts what you drag on a cropped picture back
+to original coordinates.
+
+**Find private info.** Tesseract (added to the Docker image) reads each screenshot at 2× (UI text is small). Words are
+grouped into lines and matched against patterns (email, phone, card/account, ID, IP, 6+ digit numbers), values typed
+in the guide, people's full names from the accounts, and `TRAILMARK_REDACT_WORDS`. Suggestions are shown first;
+`TRAILMARK_AUTO_REDACT=true` applies them on upload, before the picture is ever served. On the sample ticket it found
+the email, phone, employee ID, IP address and a colleague's name, and nothing else.
+
+**History.** Snapshots of the guide's text, order, blur, drawings and crops, taken before edits at most every 10
+minutes and always before deleting a step, replacing a picture, AI polish (just before its first change) or restoring.
+Deleting a step now moves its screenshots to `shots/trash/`, so restoring brings them back; deleting the guide
+clears them. Up to 200 versions per guide.
+
+**Embeds and views.** `?embed=1` is a compact page that posts its height to the host page. Views are counted per
+guide per day when the share page, an embed or a Page is opened.
+
+**Word export, comments, translation, Pages.** `.docx` via python-docx. Comments on guides or steps (anyone who can
+see the guide can comment and resolve; the writer or an admin deletes). Translation goes through `ai.chat` (so it
+shares the GPU queue) and makes a linked copy: `**labels**` and `` `values` `` stay as they are on screen, drawn text
+labels are translated, blur carries over. Pages gather guides, headings and text into one document with its own
+link; a guide someone else can't see stays in a shared page they edit, but its title is hidden from them.
+
+**Guide me (extension).** `guide.js` runs on every page. Share pages show the button once the extension marks the
+page; the extension fetches `/g/<id>/guide.json`, opens the first page and keeps the walkthrough's position in the
+background worker, bound to the tab (and to tabs it opens). Elements are found by recorded selector when its label
+still matches (ids are trusted as is), otherwise by label and tag. Clicking, choosing or finishing typing moves on.
+Tested end to end in Chromium: recorded a 5-step, 2-page flow with the extension, then followed it with Guide me to
+the end.
+
+Bugs caught on the way: the click step advanced on a timer, which lost the step when the click loaded a new page (now
+it advances immediately); the drawing toolbar closed after every stroke because the step re-rendered; a Page's table
+of contents numbered headings as if they were guides. The existing AI-queue test was flaky (6 of 12 runs failed on
+`main` too): the fake model answered before the second person's job had queued, so it now takes 150 ms per call.
+
+Tests: 40 server tests (18 new) plus the browser runs above.
+
 ## 2026-12-08: capture modes, user accounts, shared AI, T1000
 
 **Capture modes (Windows app).** The start window now asks what to capture: the whole screen, one app window (picked
