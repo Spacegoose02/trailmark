@@ -6,7 +6,9 @@ Record a task once and get a step-by-step how-to guide with screenshots, ready f
 
 - **Windows app** (`Trailmark.exe`): a tray app that records clicks and typing in *any* Windows program: the whole
   screen, one app window, or a region you draw.
-- **Browser extension** (Chrome / Edge): records web apps with exact button and field names.
+- **Browser extension** (Chrome / Edge): records web apps with exact button and field names, including inside
+  iframes and web components: clicks, right-clicks, typing, shortcuts, drags, scrolling, Back/Forward and tab
+  switches. Private info is blurred on the page before each screenshot is taken.
 - **Server** (Docker, self-hosted): stores guides, hosts the editor and share links, and runs a local AI model on
   your GPU to clean up the wording.
 - **Racky**: publish guides as Racky notes and doc-site pages, kept in sync.

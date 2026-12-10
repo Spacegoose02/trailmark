@@ -378,7 +378,7 @@ async def add_step(guide_id: str, event: str = Form(...), screenshot: UploadFile
         ev = json.loads(event)
     except json.JSONDecodeError:
         raise HTTPException(400, "event must be JSON")
-    if ev.get("kind") not in ("click", "type", "select", "key", "navigate"):
+    if ev.get("kind") not in ("click", "type", "select", "key", "navigate", "drag", "scroll"):
         raise HTTPException(400, "unknown event kind")
     raw = await screenshot.read() if screenshot else None
     fields = dict(kind=ev["kind"], text=ev.get("text") or describe(ev), target=ev.get("target") or {},

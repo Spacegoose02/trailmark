@@ -93,6 +93,25 @@ def test_record_merge_and_text(client):
     assert all(s["image_url"] for s in steps)
 
 
+def test_shortcut_right_click_drag_and_scroll_steps(client, app_env):
+    db = app_env[1]
+    g = new_guide(client)
+    card = {"label": "Fix login bug", "role": "button", "selector": "#c1", "rect": {"x": 50, "y": 100, "w": 200, "h": 60}}
+    add(client, g["id"], {"kind": "key", "value": "Ctrl+S", "target": {}})
+    add(client, g["id"], {"kind": "click", "target": {**card, "button": "right"}, "click_x": 60, "click_y": 110, "vw": 800, "vh": 500})
+    s = add(client, g["id"], {"kind": "drag", "click_x": 60, "click_y": 110, "vw": 800, "vh": 500,
+                              "target": {**card, "drop": {"label": "Done", "x": 600, "y": 300}}})["step"]
+    add(client, g["id"], {"kind": "scroll", "value": "down", "anchor": "Billing history", "target": {}})
+    add(client, g["id"], {"kind": "scroll", "value": "up", "target": {"label": "Comments"}}, shot=False)
+    steps = client.get(f"/api/guides/{g['id']}", headers=H).json()["steps"]
+    assert [x["text"] for x in steps] == ["Press **Ctrl+S**", "Right-click **Fix login bug**",
+                                          "Drag **Fix login bug** onto **Done**", "Scroll down to **Billing history**",
+                                          "Scroll up in **Comments**"]
+    assert db.shot_path(s["id"], True).exists()  # drag arrow drawn
+    bad = client.post(f"/api/guides/{g['id']}/steps", data={"event": json.dumps({"kind": "hover"})}, headers=H)
+    assert bad.status_code == 400
+
+
 def test_password_never_in_text(client):
     g = new_guide(client)
     t = {**FIELD, "label": "Password", "selector": "#pw", "field_type": "password"}

@@ -21,6 +21,14 @@
   </form>
 
   <p><label><input id="typed" type="checkbox"> Include what I type in step text</label><br>
-  <span class="muted">Passwords are never recorded.</span></p>
+  <span class="muted">Passwords are never recorded. When this is off, filled-in fields are also blurred in screenshots.</span></p>
+
+  <p><label><input id="blur" type="checkbox"> Blur private info before each screenshot</label><br>
+  <span class="muted">Emails, phone numbers, card and ID numbers, IP addresses and long numbers are covered on the page
+  before the picture is taken, so they never leave this browser. So is anything marked <code>data-private</code>.</span></p>
+  <label for="words">Also blur these words or names (one per line)</label>
+  <textarea id="words" rows="3" placeholder="Acme Corp&#10;Project Falcon"></textarea>
+  <label for="sels">Also blur page elements matching (CSS selectors, one per line)</label>
+  <textarea id="sels" rows="2" placeholder=".customer-name&#10;#account-balance"></textarea>
   <p id="msg" class="muted"></p>
 </div><script src="options.js"></script></body></html>

@@ -38,9 +38,39 @@ The icon shows a red **REC** badge while recording. Open the popup to pause or s
 | Pick from a dropdown | "Select **Vacation** from **Leave type**" |
 | Tick a checkbox | "Check **I agree to the terms**" |
 | Type in a password field | "Enter your password in **Password**" (the value is never sent) |
+| Right-click | "Right-click **Invoice 1042**" |
+| Press a shortcut | "Press **Ctrl+S**" (copy, paste, undo and the like inside a text field are part of typing, not steps) |
+| Drag something somewhere | "Drag **Fix login bug** onto **Done**", with an arrow on the screenshot |
+| Scroll most of a screen or more | "Scroll down to **Billing history**" (the nearest heading), photographed where you stopped |
+| Type an address, use a bookmark, Back, Forward or Reload | "Go to **Page title**", "Go back to **Page title**", "Reload the page" |
+| Switch to another tab or window | "Switch to the **Page title** tab" |
 
 Field names come from `<label>`, `aria-label`, placeholder or nearby text. Screenshots are of the visible tab, taken
 the moment you click, with the element boxed and the click point marked.
+
+Pages reached by clicking a link don't get an extra step (the click already says it), and neither does scrolling the
+page does by itself, like jumping to an anchor or a feed loading more.
+
+**Iframes and web components.** Clicks and typing inside embedded frames (payment forms, embedded apps, other
+sites' widgets) and inside web components (Salesforce Lightning and other apps built from custom elements) are
+recorded like any other, and the click mark lands in the right place on the tab's screenshot.
+
+## Blur private info before the screenshot
+
+On by default (**Blur private info before each screenshot** in the extension's settings). Just before each picture
+is taken, the extension covers these on the page, so they never leave your browser unblurred:
+
+- emails, phone numbers, card and account numbers, ID numbers, IP addresses and long numbers;
+- fields where you typed one of those;
+- anything the page marks with `data-private`, `data-sensitive`, `.private` or `.sensitive`, and card-number and
+  one-time-code fields;
+- the words and names you list in the settings (customer names, a project code name);
+- page elements matching CSS selectors you list (for example `.customer-name`).
+
+With **Include what I type** off, every filled-in field is blurred too.
+
+The boxes show for a split second while the screenshot is taken. You can still add or remove blur boxes in the
+editor, and the server's **Find private info** checks the screenshot again with OCR.
 
 ## Guide me: follow a guide on screen
 
@@ -63,9 +93,14 @@ the extension's settings start straight away. For a guide on any other address, 
 
 Guides recorded with the Windows app don't have a Guide me button (there's no web page to point at).
 
+Shortcut, scroll and drag steps are shown on the card for you to do; press **Next** when done. Steps recorded inside
+an iframe show the card without the pointer ring (the ring only points into the page itself and into web
+components).
+
 ## Notes
 
 - Chrome allows two screenshots a second. Finishing typing and the click that leaves the field share one screenshot,
   so normal-speed work keeps up.
 - Pages like `chrome://` and the Chrome Web Store can't be recorded (browser rule).
 - Tabs that were already open before installing are picked up when you start a recording or switch to them.
+- Hovering isn't a step of its own: when a menu opens on hover, the click inside it shows the open menu.
