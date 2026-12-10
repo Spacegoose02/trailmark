@@ -1005,7 +1005,9 @@ def view(share_id: str, print: int = 0, embed: int = 0):
     src = lambda s: f"{base}/img/{s['id']}.jpg?v={int(s['created_at'])}" if _img_file(s) else None  # noqa: E731
     if embed:
         return render_guide(g, src, embed=True, full_url=f"{PUBLIC_URL}{base}")
-    return render_guide(g, src, GUIDE_ME.replace("{base}", base) + ACTIONS.format(base=base),
+    web = any(str(s.get("url") or "").startswith(("http://", "https://")) for s in g["steps"])
+    guide_me = GUIDE_ME.replace("{base}", base) if web else ""  # only guides recorded in a browser can be replayed
+    return render_guide(g, src, guide_me + ACTIONS.format(base=base),
                         auto_print=bool(print), languages_html=_languages(g))
 
 

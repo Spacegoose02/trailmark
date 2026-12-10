@@ -128,9 +128,53 @@ async function updateBadge() {
   await chrome.action.setBadgeBackgroundColor({ color: rec?.paused ? '#667085' : '#d92d20' });
 }
 
+// ---------- Guide me: on-screen walkthroughs ----------
+// The walkthrough belongs to one tab (and follows it into tabs that tab opens). guide.js asks for the state on
+// every page load and moves it forward as the person does each step.
+const getWalk = async () => (await chrome.storage.local.get('walkthrough')).walkthrough || null;
+const setWalk = (walkthrough) => chrome.storage.local.set({ walkthrough });
+
+async function guideStart(url, trust) {
+  const u = new URL(url);
+  const s = await settings();
+  const { trusted_guide_origins: trusted = [] } = await chrome.storage.local.get('trusted_guide_origins');
+  let server = null; try { server = new URL(s.server_url).origin; } catch { /* not set */ }
+  if (u.origin !== server && !trusted.includes(u.origin)) {
+    if (!trust) throw new Error('untrusted');
+    await chrome.storage.local.set({ trusted_guide_origins: [...trusted, u.origin] });
+  }
+  const res = await fetch(u.href);
+  if (!res.ok) throw new Error(`the guide couldn't be loaded (${res.status})`);
+  const guide = await res.json();
+  if (!guide.steps?.length) throw new Error('this guide has no steps');
+  const first = guide.steps.find((x) => /^https?:/.test(x.url || ''))?.url || guide.start_url;
+  if (!/^https?:/.test(first || '')) throw new Error("this guide wasn't recorded in a browser, so there's no page to open");
+  const tab = await chrome.tabs.create({ url: first });
+  await setWalk({ guide, index: 0, tabId: tab.id, started: Date.now() });
+  return true;
+}
+
+chrome.tabs.onCreated.addListener(async (tab) => {
+  const w = await getWalk();
+  if (w && tab.openerTabId === w.tabId) await setWalk({ ...w, tabId: tab.id }); // a step opened a new tab
+});
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const w = await getWalk();
+  if (w && w.tabId === tabId) await setWalk(null);
+});
+
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === 'tm:events') { handleEvents(msg.evs, sender.tab); return; }
+  const forThisTab = async () => { const w = await getWalk(); return w && sender.tab && w.tabId === sender.tab.id ? w : null; };
   const run = {
+    'tm:guide-start': () => guideStart(msg.url, msg.trust),
+    'tm:guide-state': forThisTab,
+    'tm:guide-set': async () => {
+      const w = await forThisTab(); if (!w) return null;
+      const index = Math.max(0, Math.min(msg.index, w.guide.steps.length));
+      await setWalk({ ...w, index }); return { ...w, index };
+    },
+    'tm:guide-stop': async () => { if (await forThisTab()) await setWalk(null); return null; },
     'tm:start': () => start(msg.title, msg.library),
     'tm:login': () => login(msg.username, msg.password),
     'tm:logout': () => logout(),
