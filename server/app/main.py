@@ -18,9 +18,10 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import accounts, ai, db, images, racky
+from . import accounts, ai, db, history, images, privacy, racky
 from .describe import describe
-from .render import render_guide, render_markdown
+from .docx_export import render_docx
+from .render import GUIDE_ME, render_guide, render_markdown, render_page
 
 TOKEN = os.environ.get("TRAILMARK_TOKEN", "").strip()
 PUBLIC_URL = os.environ.get("TRAILMARK_PUBLIC_URL", "").rstrip("/")
@@ -100,7 +101,25 @@ def with_urls(g: dict, me: dict | None = None) -> dict:
         g["is_mine"] = g.get("owner_id") == me["id"]
     for s in g.get("steps", []):
         s["image_url"] = f"/g/{g['share_id']}/img/{s['id']}.jpg?v={int(s['created_at'])}" if s["has_shot"] else None
+    g["embed_url"] = f"{g['share_url']}?embed=1"
+    g["translations"] = [{"id": t["id"], "language": t["language"], "share_url": share_url(t)}
+                         for t in db_translations(g["id"]) if me is None or can_view(t, me)]
+    src = db.get_guide(g["source_id"], with_steps=False) if g.get("source_id") else None
+    g["source"] = ({"id": src["id"], "title": src["title"], "share_url": share_url(src),
+                    "stale": src["updated_at"] > (g.get("translated_at") or 0)}
+                   if src and (me is None or can_view(src, me)) else None)
     return g
+
+
+def db_translations(guide_id: str) -> list[dict]:
+    with db.conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT id, share_id, language, library, owner_id FROM guides WHERE source_id=? ORDER BY language",
+            (guide_id,))]
+
+
+def checkpoint(guide_id: str, me: dict, reason: str, force: bool = False):
+    history.checkpoint(guide_id, me.get("id"), reason, force)
 
 
 def must_guide(guide_id: str, me: dict) -> dict:
@@ -282,12 +301,21 @@ class GuideIn(BaseModel):
     description: str | None = None
     library: str | None = None
     team: str | None = None
+    folder: str | None = None
+
+
+def clean_folder(f: str | None) -> str | None:
+    if f is None:
+        return None
+    return "/".join(p.strip() for p in f.strip().strip("/").split("/") if p.strip())[:120]
 
 
 @app.get("/api/guides")
-def list_guides(library: str | None = None, team: str | None = None, me: dict = Depends(auth)):
+def list_guides(library: str | None = None, team: str | None = None, q: str | None = None,
+                folder: str | None = None, me: dict = Depends(auth)):
+    """The guides you can see. `q` searches titles, summaries, step text and tips; `folder` includes subfolders."""
     out = []
-    for g in db.list_guides(me["id"], library, team, see_all=bool(me.get("system"))):
+    for g in db.list_guides(me["id"], library, team, see_all=bool(me.get("system")), q=q, folder=folder):
         g["share_url"] = share_url(g)
         g["racky_published"] = bool(g.get("racky_note_id"))
         g["cover_url"] = f"/g/{g['share_id']}/img/{g['cover_step']}.jpg" if g.get("cover_step") else None
@@ -303,6 +331,9 @@ def create_guide(body: GuideIn, me: dict = Depends(auth)):
         raise HTTPException(400, "library is private or shared")
     g = db.create_guide(body.title.strip() or time.strftime("Recording %b %d, %H:%M"), body.start_url,
                         owner_id=me["id"], library=library, team=(body.team or me.get("team") or "").strip())
+    if body.folder:
+        db.update_guide(g["id"], {"folder": clean_folder(body.folder)})
+        g = db.get_guide(g["id"], with_steps=False)
     g["steps"] = []
     return with_urls(g, me)
 
@@ -315,7 +346,9 @@ def get_guide(guide_id: str, me: dict = Depends(auth)):
 @app.patch("/api/guides/{guide_id}")
 def patch_guide(guide_id: str, body: GuideIn, me: dict = Depends(auth)):
     g = must_guide(guide_id, me)
-    fields = {"title": body.title or None, "description": body.description, "team": body.team}
+    checkpoint(guide_id, me, "Edited")
+    fields = {"title": body.title or None, "description": body.description, "team": body.team,
+              "folder": clean_folder(body.folder)}
     if body.library and body.library != g["library"]:
         if body.library not in ("private", "shared"):
             raise HTTPException(400, "library is private or shared")
@@ -331,7 +364,9 @@ def delete_guide(guide_id: str, me: dict = Depends(auth)):
     g = must_guide(guide_id, me)
     if not can_delete(g, me):
         raise HTTPException(403, "Only the person who made this guide, or an admin, can delete it.")
+    old_steps = history.step_ids_ever(guide_id)
     db.delete_guide(guide_id)
+    history.purge_trash(old_steps)
     return {"ok": True}
 
 
@@ -368,8 +403,26 @@ async def add_step(guide_id: str, event: str = Form(...), screenshot: UploadFile
         step = db.add_step(guide_id, fields)
         merged = False
     if raw:
+        if privacy.AUTO and privacy.available():
+            # Enforced redaction: blur what OCR finds before the picture is ever served.
+            step = db.update_step(step["id"], {"redactions": await _auto_boxes(guide_id, step, raw)})
         images.save_upload(step, raw)
     return {"step": step, "merged": merged}
+
+
+def _terms(guide_id: str) -> list[str]:
+    """What else to look for: values typed in this guide and colleagues' full names."""
+    g = db.get_guide(guide_id)
+    names = [u["display_name"] for u in accounts.list_users() if " " in (u["display_name"] or "")]
+    return privacy.typed_values(g["steps"] if g else []) + names
+
+
+async def _auto_boxes(guide_id: str, step: dict, raw: bytes) -> list[dict]:
+    from PIL import Image
+    img = Image.open(io.BytesIO(raw))
+    found = await asyncio.to_thread(privacy.find, img, _terms(guide_id))
+    keep = step.get("redactions") or []
+    return keep + [{k: f[k] for k in ("x", "y", "w", "h")} for f in privacy.new_boxes(found, keep)]
 
 
 class Box(BaseModel):
@@ -379,11 +432,40 @@ class Box(BaseModel):
     h: float
 
 
+class Shape(BaseModel):
+    type: str
+    x: float = 0
+    y: float = 0
+    w: float = 0
+    h: float = 0
+    x1: float = 0
+    y1: float = 0
+    x2: float = 0
+    y2: float = 0
+    text: str = ""
+    color: str = "orange"
+
+
 class StepPatch(BaseModel):
     text: str | None = None
     tip: str | None = None
     highlight: bool | None = None
     redactions: list[Box] | None = None
+    annotations: list[Shape] | None = None
+    crop: Box | None = None
+    clear_crop: bool = False
+
+
+def _shape(s: Shape) -> dict | None:
+    c = lambda v: min(max(float(v), 0.0), 1.0)  # noqa: E731
+    color = s.color if s.color in ("orange", "red", "blue", "green", "black") else "orange"
+    if s.type == "box":
+        return {"type": "box", **_clamp(Box(x=s.x, y=s.y, w=s.w, h=s.h)), "color": color}
+    if s.type == "arrow":
+        return {"type": "arrow", "x1": c(s.x1), "y1": c(s.y1), "x2": c(s.x2), "y2": c(s.y2), "color": color}
+    if s.type == "text" and s.text.strip():
+        return {"type": "text", "x": c(s.x), "y": c(s.y), "text": s.text.strip()[:200], "color": color}
+    return None
 
 
 def _clamp(b: Box) -> dict:
@@ -393,12 +475,17 @@ def _clamp(b: Box) -> dict:
 
 @app.patch("/api/steps/{step_id}")
 def patch_step(step_id: str, body: StepPatch, me: dict = Depends(auth)):
-    must_step(step_id, me)
-    fields = body.model_dump(exclude={"redactions"})
+    s = must_step(step_id, me)
+    checkpoint(s["guide_id"], me, "Edited")
+    fields = body.model_dump(exclude={"redactions", "annotations", "crop"})
     if body.redactions is not None:
         fields["redactions"] = [_clamp(b) for b in body.redactions][:50]
+    if body.annotations is not None:
+        fields["annotations"] = [x for x in (_shape(a) for a in body.annotations[:50]) if x]
+    if body.crop is not None:
+        fields["crop"] = _clamp(body.crop)
     step = db.update_step(step_id, fields)
-    if body.redactions is not None:
+    if body.redactions is not None or body.annotations is not None or body.crop is not None or body.clear_crop:
         images.render(step)
     return with_step_url(step)
 
@@ -413,7 +500,8 @@ def with_step_url(step: dict) -> dict:
 @app.put("/api/steps/{step_id}/screenshot")
 async def replace_screenshot(step_id: str, screenshot: UploadFile = File(...), me: dict = Depends(auth)):
     """Swap in another picture (e.g. a cleaner one). The click highlight and blurred areas are dropped."""
-    must_step(step_id, me)
+    s = must_step(step_id, me)
+    checkpoint(s["guide_id"], me, "Before replacing a picture", force=True)
     raw = await screenshot.read()
     try:
         from PIL import Image
@@ -422,8 +510,8 @@ async def replace_screenshot(step_id: str, screenshot: UploadFile = File(...), m
         raise HTTPException(400, "That file isn't an image")
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=88)
-    step = db.update_step(step_id, {"has_shot": True, "redactions": [], "clear_click": True,
-                                    "vw": img.width, "vh": img.height})
+    step = db.update_step(step_id, {"has_shot": True, "redactions": [], "annotations": [], "clear_crop": True,
+                                    "clear_click": True, "vw": img.width, "vh": img.height})
     images.save_upload(step, buf.getvalue())
     return with_step_url(step)
 
@@ -443,7 +531,9 @@ def add_manual_step(guide_id: str, body: ManualStep, me: dict = Depends(auth)):
 
 @app.delete("/api/steps/{step_id}")
 def delete_step(step_id: str, me: dict = Depends(auth)):
-    must_step(step_id, me)
+    s = must_step(step_id, me)
+    checkpoint(s["guide_id"], me, "Before deleting a step", force=True)
+    history.trash_shots(step_id)  # kept so restoring an older version brings the picture back
     db.delete_step(step_id)
     return {"ok": True}
 
@@ -455,6 +545,7 @@ class Order(BaseModel):
 @app.put("/api/guides/{guide_id}/order")
 def reorder(guide_id: str, body: Order, me: dict = Depends(auth)):
     must_guide(guide_id, me)
+    checkpoint(guide_id, me, "Reordered")
     db.reorder(guide_id, body.step_ids)
     return with_urls(must_guide(guide_id, me), me)
 
@@ -475,6 +566,7 @@ class Bulk(BaseModel):
 def bulk(guide_id: str, body: Bulk, me: dict = Depends(auth)):
     """Set title/summary and many step texts at once (used to apply or undo AI polish)."""
     g = must_guide(guide_id, me)
+    checkpoint(guide_id, me, "Before a bulk edit", force=True)
     mine = {s["id"] for s in g["steps"]}
     db.update_guide(guide_id, {"title": body.title, "description": body.description})
     for s in body.steps:
@@ -531,6 +623,8 @@ async def _run_polish(g: dict, job: dict):
             res = await ai.polish_step(s, new_texts[-1] if new_texts else "",
                                        steps[i + 1]["text"] if i + 1 < len(steps) else "", img)
             job["status"] = "running"
+            if i == 0:  # snapshot just before the first change, so "History" can bring the old text back
+                history.checkpoint(g["id"], job["user_id"], "Before AI polish", force=True)
             db.update_step(s["id"], res)
             new_texts.append(res["text"])
             job["done"] = i + 1
@@ -584,6 +678,291 @@ async def racky_unlink(guide_id: str, me: dict = Depends(auth)):
     return {"ok": True}
 
 
+# ---------- Folders, views, version history ----------
+
+@app.get("/api/folders")
+def list_folders(me: dict = Depends(auth)):
+    return db.folders(me["id"], see_all=bool(me.get("system")))
+
+
+@app.get("/api/guides/{guide_id}/stats")
+def guide_stats(guide_id: str, me: dict = Depends(auth)):
+    must_guide(guide_id, me)
+    return db.view_stats(guide_id)
+
+
+@app.get("/api/guides/{guide_id}/versions")
+def guide_versions(guide_id: str, me: dict = Depends(auth)):
+    must_guide(guide_id, me)
+    return history.list_versions(guide_id)
+
+
+@app.post("/api/guides/{guide_id}/versions/{version_id}/restore")
+def restore_version(guide_id: str, version_id: str, me: dict = Depends(auth)):
+    must_guide(guide_id, me)
+    if not history.restore(guide_id, version_id, me.get("id")):
+        raise HTTPException(404, "Version not found")
+    return with_urls(must_guide(guide_id, me), me)
+
+
+# ---------- Comments ----------
+
+class CommentIn(BaseModel):
+    body: str
+    step_id: str | None = None
+
+
+class CommentPatch(BaseModel):
+    resolved: bool
+
+
+@app.get("/api/guides/{guide_id}/comments")
+def list_comments(guide_id: str, me: dict = Depends(auth)):
+    must_guide(guide_id, me)
+    return [{**c, "is_mine": c["user_id"] == me["id"]} for c in db.list_comments(guide_id)]
+
+
+@app.post("/api/guides/{guide_id}/comments")
+def add_comment(guide_id: str, body: CommentIn, me: dict = Depends(auth)):
+    g = must_guide(guide_id, me)
+    text = body.body.strip()
+    if not text:
+        raise HTTPException(400, "Write something first.")
+    if body.step_id and body.step_id not in {s["id"] for s in g["steps"]}:
+        raise HTTPException(400, "That step isn't in this guide.")
+    c = db.add_comment(guide_id, body.step_id, me["id"], text[:4000])
+    return {**c, "is_mine": True}
+
+
+def _must_comment(comment_id: str, me: dict) -> dict:
+    c = db.get_comment(comment_id)
+    if not c:
+        raise HTTPException(404, "Comment not found")
+    must_guide(c["guide_id"], me)
+    return c
+
+
+@app.patch("/api/comments/{comment_id}")
+def patch_comment(comment_id: str, body: CommentPatch, me: dict = Depends(auth)):
+    """Anyone who can see the guide can resolve a comment (e.g. after fixing what it asks for)."""
+    _must_comment(comment_id, me)
+    db.set_comment(comment_id, body.resolved)
+    return db.get_comment(comment_id)
+
+
+@app.delete("/api/comments/{comment_id}")
+def delete_comment(comment_id: str, me: dict = Depends(auth)):
+    c = _must_comment(comment_id, me)
+    if c["user_id"] != me["id"] and not me.get("is_admin"):
+        raise HTTPException(403, "Only the person who wrote it, or an admin, can delete a comment.")
+    db.delete_comment(comment_id)
+    return {"ok": True}
+
+
+# ---------- Find private information (OCR) ----------
+
+@app.post("/api/guides/{guide_id}/redact/suggest")
+async def redact_suggest(guide_id: str, me: dict = Depends(auth)):
+    """Look for emails, phone and ID numbers, IP addresses, typed values and colleagues' names in every
+    screenshot. Returns boxes to blur per step; nothing changes until you accept them."""
+    g = must_guide(guide_id, me)
+    if not privacy.available():
+        raise HTTPException(400, "Text recognition (Tesseract) isn't installed on this server.")
+    from PIL import Image
+    terms = _terms(guide_id)
+    out = []
+    for s in g["steps"]:
+        raw_p = db.shot_path(s["id"])
+        if not s["has_shot"] or not raw_p.exists():
+            continue
+        found = await asyncio.to_thread(privacy.find, Image.open(raw_p), terms)
+        boxes = privacy.new_boxes(found, s["redactions"])
+        if boxes:
+            out.append({"step_id": s["id"], "boxes": boxes})
+    return {"steps": out, "total": sum(len(x["boxes"]) for x in out)}
+
+
+@app.get("/api/privacy")
+def privacy_info(me: dict = Depends(auth)):
+    return {"ocr": privacy.available(), "auto": privacy.AUTO and privacy.available()}
+
+
+# ---------- Translation (a linked copy of the guide in another language) ----------
+
+class TranslateIn(BaseModel):
+    language: str
+
+
+@app.post("/api/guides/{guide_id}/translate")
+async def translate(guide_id: str, body: TranslateIn, me: dict = Depends(auth)):
+    g = must_guide(guide_id, me)
+    if g.get("source_id"):
+        raise HTTPException(400, "This guide is already a translation. Translate the original instead.")
+    if ai.PROVIDER == "none":
+        raise HTTPException(400, "AI is turned off on this server (TRAILMARK_AI=none)")
+    language = body.language.strip()[:40]
+    if not language:
+        raise HTTPException(400, "Pick a language")
+    for j in JOBS.values():
+        if j.get("source_id") == guide_id and j.get("language", "").lower() == language.lower() \
+                and j["status"] in ("queued", "running"):
+            return _job_view(j)
+    existing = next((t for t in db_translations(guide_id) if t["language"].lower() == language.lower()), None)
+    if existing:
+        target = db.get_guide(existing["id"])
+        if not can_view(target, me):
+            raise HTTPException(409, f"Someone already has a private {language} translation of this guide.")
+        checkpoint(target["id"], me, "Before updating the translation", force=True)
+    else:
+        library = g["library"] if g["owner_id"] == me["id"] or g["library"] == "shared" else "private"
+        target = db.create_guide(f"{g['title']} ({language})", g["start_url"], owner_id=me["id"], library=library,
+                                 team=g["team"])
+        db.update_guide(target["id"], {"source_id": guide_id, "language": language, "folder": g.get("folder") or ""})
+    job = {"id": uuid.uuid4().hex, "kind": "translate", "guide_id": target["id"], "source_id": guide_id,
+           "language": language, "user_id": me["id"], "status": "queued", "done": 0, "total": len(g["steps"]) + 1,
+           "error": None, "ended": None}
+    JOBS[job["id"]] = job
+    asyncio.create_task(_run_translate(g, target["id"], language, job))
+    return _job_view(job)
+
+
+async def _run_translate(src: dict, target_id: str, language: str, job: dict):
+    import shutil
+    try:
+        new_steps = []
+        for i, s in enumerate(src["steps"]):
+            res = await ai.translate_step(s, language)
+            job["status"] = "running"
+            labels = iter(res["labels"])
+            ann = [{**a, "text": next(labels, a.get("text", ""))} if a.get("type") == "text" else a
+                   for a in s.get("annotations") or []]
+            new_steps.append((s, res, ann))
+            job["done"] = i + 1
+        meta = await ai.translate_title(src["title"], src["description"], language)
+        # Swap the steps in one go so the translation never shows half old, half new.
+        old = db.get_guide(target_id)
+        for s in old["steps"]:
+            history.trash_shots(s["id"])
+            db.delete_step(s["id"])
+        for s, res, ann in new_steps:
+            fields = {k: s[k] for k in ("kind", "target", "click_x", "click_y", "vw", "vh", "url", "page_title",
+                                        "highlight", "has_shot")}
+            step = db.add_step(target_id, {**fields, "text": res["text"], "tip": res["tip"]})
+            step = db.update_step(step["id"], {"redactions": s["redactions"], "annotations": ann,
+                                               "crop": s.get("crop") or {}})
+            if s["has_shot"] and db.shot_path(s["id"]).exists():
+                shutil.copyfile(db.shot_path(s["id"]), db.shot_path(step["id"]))
+                images.render(step)
+        db.update_guide(target_id, {"title": meta["title"], "description": meta["summary"],
+                                    "translated_at": time.time()})
+        job["done"] = job["total"]
+        job["status"] = "done"
+    except Exception as e:
+        job["status"] = "error"
+        job["error"] = str(e)
+    finally:
+        job["ended"] = time.time()
+
+
+# ---------- Pages: several guides in one document ----------
+
+class PageIn(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    library: str | None = None
+    items: list[dict] | None = None
+
+
+def can_view_page(p: dict, me: dict) -> bool:
+    return p["library"] == "shared" or p["owner_id"] == me["id"] or bool(me.get("system"))
+
+
+def must_page(page_id: str, me: dict) -> dict:
+    p = db.get_page(page_id)
+    if not p or not can_view_page(p, me):
+        raise HTTPException(404, "Page not found")
+    return p
+
+
+def page_view(p: dict, me: dict) -> dict:
+    p = dict(p)
+    p["share_url"] = f"{PUBLIC_URL}/p/{p['share_id']}"
+    p["is_mine"] = p["owner_id"] == me["id"]
+    p["can_delete"] = p["is_mine"] or bool(me.get("system")) or (p["library"] == "shared" and bool(me.get("is_admin")))
+    items = []
+    for it in p["items"]:
+        if it.get("type") == "guide":
+            g = db.get_guide(it.get("guide_id"), with_steps=False)
+            items.append({**it, "title": g["title"] if g and can_view(g, me) else None,
+                          "missing": not g, "hidden": bool(g) and not can_view(g, me)})
+        else:
+            items.append(it)
+    p["items"] = items
+    return p
+
+
+def _clean_items(items: list[dict], me: dict, old: list[dict]) -> list[dict]:
+    known = {it.get("guide_id") for it in old if it.get("type") == "guide"}
+    out = []
+    for it in items[:200]:
+        t = it.get("type")
+        if t in ("heading", "text"):
+            out.append({"type": t, "text": str(it.get("text") or "")[:(200 if t == "heading" else 8000)]})
+        elif t == "guide":
+            g = db.get_guide(str(it.get("guide_id")), with_steps=False)
+            # You can add guides you can see; one a colleague added earlier stays even if it is private to them.
+            if g and (can_view(g, me) or g["id"] in known):
+                out.append({"type": "guide", "guide_id": g["id"]})
+    return out
+
+
+@app.get("/api/pages")
+def list_pages(me: dict = Depends(auth)):
+    out = []
+    for p in db.list_pages(me["id"], see_all=bool(me.get("system"))):
+        out.append({**page_view(p, me), "guide_count": sum(1 for i in p["items"] if i.get("type") == "guide")})
+    return out
+
+
+@app.post("/api/pages")
+def create_page(body: PageIn, me: dict = Depends(auth)):
+    p = db.create_page((body.title or "").strip() or "Untitled page", me["id"], body.library or "private")
+    if body.items or body.description:
+        db.update_page(p["id"], {"description": body.description,
+                                 "items": _clean_items(body.items or [], me, [])})
+    return page_view(db.get_page(p["id"]), me)
+
+
+@app.get("/api/pages/{page_id}")
+def get_page(page_id: str, me: dict = Depends(auth)):
+    return page_view(must_page(page_id, me), me)
+
+
+@app.patch("/api/pages/{page_id}")
+def patch_page(page_id: str, body: PageIn, me: dict = Depends(auth)):
+    p = must_page(page_id, me)
+    fields = {"title": (body.title or "").strip() or None, "description": body.description}
+    if body.library and body.library != p["library"]:
+        if body.library not in ("private", "shared"):
+            raise HTTPException(400, "library is private or shared")
+        if p["owner_id"] != me["id"] and not me.get("system"):
+            raise HTTPException(403, "Only the person who made this page can move it between libraries.")
+        fields["library"] = body.library
+    if body.items is not None:
+        fields["items"] = _clean_items(body.items, me, p["items"])
+    db.update_page(page_id, fields)
+    return page_view(db.get_page(page_id), me)
+
+
+@app.delete("/api/pages/{page_id}")
+def delete_page(page_id: str, me: dict = Depends(auth)):
+    p = page_view(must_page(page_id, me), me)
+    if not p["can_delete"]:
+        raise HTTPException(403, "Only the person who made this page, or an admin, can delete it.")
+    db.delete_page(page_id)
+    return {"ok": True}
+
+
 # ---------- Public guide pages (anyone with the link) ----------
 
 def _public(share_id: str) -> dict:
@@ -597,15 +976,55 @@ _img_file = images.served_file
 
 
 ACTIONS = ('<button onclick="print()">Save as PDF</button>'
-           '<a href="{base}/export.html">Download HTML</a><a href="{base}/export.md.zip">Markdown</a>')
+           '<a href="{base}/export.html">Download HTML</a><a href="{base}/export.docx">Word</a>'
+           '<a href="{base}/export.md.zip">Markdown</a>')
+
+
+def _languages(g: dict) -> str:
+    """Links between a guide and its translations, for the share page."""
+    import html as _h
+    original = db.get_guide(g["source_id"], with_steps=False) if g.get("source_id") else g
+    if not original:
+        return ""
+    family = [original] + [db.get_guide(t["id"], with_steps=False) for t in db_translations(original["id"])]
+    if len(family) < 2:
+        return ""
+    links = []
+    for x in family:
+        name = x.get("language") or "Original"
+        links.append(f"<strong>{_h.escape(name)}</strong>" if x["id"] == g["id"]
+                     else f'<a href="/g/{x["share_id"]}">{_h.escape(name)}</a>')
+    return f'<span class="langs">🌐 {" · ".join(links)}</span>'
 
 
 @app.get("/g/{share_id}", response_class=HTMLResponse)
-def view(share_id: str, print: int = 0):
+def view(share_id: str, print: int = 0, embed: int = 0):
     g = _public(share_id)
+    db.count_view(g["id"])
     base = f"/g/{share_id}"
-    return render_guide(g, lambda s: f"{base}/img/{s['id']}.jpg?v={int(s['created_at'])}" if _img_file(s) else None,
-                        ACTIONS.format(base=base), auto_print=bool(print))
+    src = lambda s: f"{base}/img/{s['id']}.jpg?v={int(s['created_at'])}" if _img_file(s) else None  # noqa: E731
+    if embed:
+        return render_guide(g, src, embed=True, full_url=f"{PUBLIC_URL}{base}")
+    web = any(str(s.get("url") or "").startswith(("http://", "https://")) for s in g["steps"])
+    guide_me = GUIDE_ME.replace("{base}", base) if web else ""  # only guides recorded in a browser can be replayed
+    return render_guide(g, src, guide_me + ACTIONS.format(base=base),
+                        auto_print=bool(print), languages_html=_languages(g))
+
+
+@app.get("/g/{share_id}/guide.json")
+def view_json(share_id: str):
+    """The guide as data, for the browser extension's on-screen walkthrough (Guide me)."""
+    g = _public(share_id)
+    base = f"{PUBLIC_URL}/g/{share_id}"
+    steps = []
+    for s in g["steps"]:
+        t = s["target"] or {}
+        steps.append({"id": s["id"], "kind": s["kind"], "text": s["text"], "tip": s["tip"], "url": s["url"],
+                      "page_title": s["page_title"],
+                      "target": {k: t.get(k) for k in ("selector", "label", "role", "tag") if t.get(k)},
+                      "image_url": f"{base}/img/{s['id']}.jpg" if _img_file(s) else None})
+    return {"title": g["title"], "description": g["description"], "start_url": g["start_url"],
+            "share_url": base, "steps": steps}
 
 
 @app.get("/g/{share_id}/img/{step_id}.jpg")
@@ -633,6 +1052,36 @@ def export_html(share_id: str):
     page = render_guide(g, data_uri, '<button onclick="print()">Save as PDF</button>')
     return Response(page, media_type="text/html",
                     headers={"Content-Disposition": f'attachment; filename="{_slug(g["title"])}.html"'})
+
+
+@app.get("/g/{share_id}/export.docx")
+def export_docx(share_id: str):
+    g = _public(share_id)
+    return Response(render_docx(g, _img_file),
+                    media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f'attachment; filename="{_slug(g["title"])}.docx"'})
+
+
+@app.get("/p/{share_id}", response_class=HTMLResponse)
+def view_page(share_id: str, print: int = 0):
+    """A Page: anyone with the link can read it, like a guide's share link."""
+    p = db.get_page(share_id=share_id)
+    if not p:
+        raise HTTPException(404, "Page not found")
+    sections = []
+    for it in p["items"]:
+        if it.get("type") == "guide":
+            g = db.get_guide(it.get("guide_id"))
+            if not g:
+                continue
+            db.count_view(g["id"])
+            base = f"/g/{g['share_id']}"
+            sections.append({"type": "guide", "guide": g,
+                             "img_src": (lambda b: lambda s: f"{b}/img/{s['id']}.jpg?v={int(s['created_at'])}"
+                                         if _img_file(s) else None)(base)})
+        elif it.get("type") in ("heading", "text"):
+            sections.append(it)
+    return render_page(p, sections, '<button onclick="print()">Save as PDF</button>', auto_print=bool(print))
 
 
 @app.get("/g/{share_id}/export.md.zip")

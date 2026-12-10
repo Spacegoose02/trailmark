@@ -42,6 +42,27 @@ The icon shows a red **REC** badge while recording. Open the popup to pause or s
 Field names come from `<label>`, `aria-label`, placeholder or nearby text. Screenshots are of the visible tab, taken
 the moment you click, with the element boxed and the click point marked.
 
+## Guide me: follow a guide on screen
+
+With the extension installed, every guide recorded in the browser gets a **▶ Guide me** button on its share page.
+
+![Guide me on the share page](images/share-guide-me.png)
+
+It opens the app in a new tab and points at each button or field in turn, with the step's text and tip beside it.
+Doing the step on the page moves on: clicking the button, choosing the option, or typing and pressing Enter or
+leaving the field. It carries on across page loads and into tabs the app opens. **Next** and **Back** skip around,
+and if a button isn't on screen (a menu that needs opening, a page that changed) the card says so, and **Open the
+page** goes to where the step was recorded.
+
+![Guide me pointing at the next field](images/guide-me.png)
+
+![Guide me finished](images/guide-me-done.png)
+
+New colleagues only need the extension for this; they don't have to sign in. Guides from the Trailmark server in
+the extension's settings start straight away. For a guide on any other address, the extension asks first.
+
+Guides recorded with the Windows app don't have a Guide me button (there's no web page to point at).
+
 ## Notes
 
 - Chrome allows two screenshots a second. Finishing typing and the click that leaves the field share one screenshot,

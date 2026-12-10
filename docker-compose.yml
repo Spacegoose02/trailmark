@@ -24,6 +24,8 @@ services:
       # How many model calls run at once. Everyone's polish requests queue and take turns step by step.
       # Keep 1 on an 8 GB card (T1000); raise it only with OLLAMA_NUM_PARALLEL on a bigger GPU.
       TRAILMARK_AI_CONCURRENCY: "${TRAILMARK_AI_CONCURRENCY:-1}"
+      TRAILMARK_AUTO_REDACT: "${TRAILMARK_AUTO_REDACT:-false}"    # blur emails/numbers/names found in new screenshots
+      TRAILMARK_REDACT_WORDS: "${TRAILMARK_REDACT_WORDS:-}"       # extra words to always blur, comma separated
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
       CLAUDE_MODEL: "${CLAUDE_MODEL:-claude-sonnet-5-5}"
       # Racky: publish guides as notes / doc-site pages (leave empty to turn off)

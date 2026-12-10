@@ -107,3 +107,34 @@ async def title_guide(steps: list[dict]) -> dict:
     listing = "\n".join(f"{i + 1}. {s['text']}" for i, s in enumerate(steps))
     out = parse_json(await chat(GUIDE_SYSTEM, listing))
     return {"title": str(out.get("title") or "").strip(), "summary": str(out.get("summary") or "").strip()}
+
+
+TRANSLATE_SYSTEM = """You translate steps of internal how-to guides into {language}.
+Rules:
+- Translate naturally, as a native {language} speaker would write instructions.
+- Text inside **double asterisks** is an on-screen label in the app. Keep it exactly as written, with the asterisks,
+  because the app itself is not translated.
+- Keep anything in `backticks` exactly as written.
+- "labels" are short notes drawn on the screenshot: translate them too, same order.
+Reply with JSON only: {{"text": "...", "tip": "...", "labels": ["..."]}}"""
+
+TRANSLATE_TITLE_SYSTEM = """You translate the title and summary of an internal how-to guide into {language}.
+Keep text inside **double asterisks** and `backticks` exactly as written.
+Reply with JSON only: {{"title": "...", "summary": "..."}}"""
+
+
+async def translate_step(step: dict, language: str) -> dict:
+    labels = [a.get("text", "") for a in step.get("annotations") or [] if a.get("type") == "text"]
+    user = json.dumps({"text": step["text"], "tip": step.get("tip") or "", "labels": labels}, ensure_ascii=False)
+    out = parse_json(await chat(TRANSLATE_SYSTEM.format(language=language), user))
+    got = out.get("labels") if isinstance(out.get("labels"), list) else []
+    return {"text": str(out.get("text") or "").strip() or step["text"],
+            "tip": str(out.get("tip") or "").strip() if step.get("tip") else "",
+            "labels": [str(got[i]) if i < len(got) and got[i] else labels[i] for i in range(len(labels))]}
+
+
+async def translate_title(title: str, summary: str, language: str) -> dict:
+    user = json.dumps({"title": title, "summary": summary}, ensure_ascii=False)
+    out = parse_json(await chat(TRANSLATE_TITLE_SYSTEM.format(language=language), user))
+    return {"title": str(out.get("title") or "").strip() or title,
+            "summary": str(out.get("summary") or "").strip() if summary else ""}

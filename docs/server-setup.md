@@ -71,7 +71,12 @@ docker logs trailmark     # first start prints the setup key
 | `TRAILMARK_AI_CONCURRENCY` | `1` | Model calls at once. Everyone's AI polish queues and takes turns step by step |
 | `OLLAMA_CONTEXT_LENGTH` | `8192` | Model context. Trailmark sends one step at a time, so 8K is plenty and saves GPU memory |
 | `ANTHROPIC_API_KEY`, `CLAUDE_MODEL` | empty, `claude-sonnet-5-5` | Use Claude instead of the local model |
+| `TRAILMARK_AUTO_REDACT` | `false` | `true` blurs what **Find private info** would find in every new screenshot, before anyone sees it |
+| `TRAILMARK_REDACT_WORDS` | empty | Extra words to always find and blur, comma separated (customer names, code names) |
 | `RACKY_*` | empty | See [Racky integration](racky.md) |
+
+Finding private information uses Tesseract OCR, which is part of the Docker image and runs on the CPU. Nothing
+from it goes to the AI model.
 
 ## The GPU: NVIDIA T1000 (8 GB)
 

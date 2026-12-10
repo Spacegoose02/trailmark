@@ -166,7 +166,7 @@ def test_ai_is_shared_fairly(env, monkeypatch):
     async def fake(system, user, images=None):
         running["now"] += 1
         running["max"] = max(running["max"], running["now"])
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0.15)  # long enough for the second person to queue up
         running["now"] -= 1
         if "DRAFT: " not in user:
             return '{"title": "T", "summary": "S"}'
