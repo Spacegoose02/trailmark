@@ -1,0 +1,43 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Harbor IT Service Desk · Ticket 1042</title><link rel="stylesheet" href="style.css">
+<style>.side { display:flex; gap:12px; align-items:center } hd-priority { display:inline-block }</style></head>
+<body><header><b>Harbor IT Service Desk</b><a class="on" href="#">Tickets</a><a href="#">Knowledge</a><a href="#">Reports</a></header>
+<main>
+<div class="card"><h1>Ticket 1042 · Laptop won't connect to VPN</h1>
+<dl><dt>Requester</dt><dd>Dana Whitfield</dd><dt>Email</dt><dd>dana.whitfield@harbor-example.com</dd>
+<dt>Phone</dt><dd>+1 (415) 555-0142</dd><dt>Laptop</dt><dd>HB-LT-0387 · IP 10.24.7.193</dd></dl>
+<label for="assign">Assign to</label>
+<select id="assign"><option value="">Unassigned</option><option>Sam Rivera</option><option>Priya Natarajan</option><option>Marcus Webb</option></select>
+<label>Priority</label><hd-priority></hd-priority>
+<label for="reply">Reply to requester</label><textarea id="reply" rows="2"></textarea>
+<div class="side"><button id="save" type="button">Save ticket</button><span id="saved" class="saved" hidden>Saved</span></div>
+</div>
+<div class="card"><h2>Order a replacement charger</h2>
+<p class="muted">Purchases are paid through the finance portal.</p>
+<iframe id="pay" src="" style="width:100%;height:190px;border:1px solid #dfe3ea;border-radius:6px"></iframe></div>
+<div class="card"><h2>This week's tickets</h2><div class="board">
+<div class="col" data-col="todo"><h3>To do</h3><div class="tcard" draggable="true" id="t1">Fix login bug on payroll site</div><div class="tcard" draggable="true" id="t2">New starter laptop for Ana</div></div>
+<div class="col" data-col="doing"><h3>In progress</h3><div class="tcard" draggable="true" id="t3">Replace switch in room 2.14</div></div>
+<div class="col" data-col="done"><h3>Done</h3><div class="tcard" draggable="true" id="t4">Reset VPN token for Marcus</div></div>
+</div></div>
+<div class="card"><h2>Notes</h2><p class="muted" style="height:520px">Internal notes on this ticket. Nothing here yet.</p></div>
+<div class="card"><h2 id="billing">Billing history</h2><table><tr><th>Date</th><th>Item</th><th>Cost</th></tr>
+<tr><td>Nov 28</td><td>USB-C dock</td><td>$189.00</td></tr><tr><td>Oct 03</td><td>Laptop battery</td><td>$94.50</td></tr></table></div>
+</main>
+<script>
+document.getElementById('pay').src = location.protocol + '//127.0.0.1:' + (Number(location.port) + 1) + '/pay-frame.html';
+customElements.define('hd-priority', class extends HTMLElement {
+  connectedCallback() {
+    const r = this.attachShadow({ mode: 'open' });
+    r.innerHTML = `<style>button{font:600 13px system-ui,sans-serif;padding:7px 14px;border:1px solid #c9cfd9;background:#fff;border-radius:6px;margin-right:6px;cursor:pointer}button.on{background:#15304d;color:#fff;border-color:#15304d}</style>
+      <button>Low</button><button class="on">Normal</button><button>High</button><button>Urgent</button>`;
+    r.querySelectorAll('button').forEach((b) => b.onclick = () => { r.querySelectorAll('button').forEach((x) => x.className = ''); b.className = 'on'; });
+  }
+});
+const save = () => { const s = document.getElementById('saved'); s.hidden = false; setTimeout(() => s.hidden = true, 1500); };
+document.getElementById('save').onclick = save;
+addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); } });
+let dragged;
+document.querySelectorAll('.tcard').forEach((c) => c.addEventListener('dragstart', () => { dragged = c; }));
+document.querySelectorAll('.col').forEach((col) => { col.addEventListener('dragover', (e) => e.preventDefault());
+  col.addEventListener('drop', (e) => { e.preventDefault(); if (dragged) col.appendChild(dragged); }); });
+</script></body></html>

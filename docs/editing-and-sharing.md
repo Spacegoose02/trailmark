@@ -13,7 +13,10 @@ guide, and the first matching step shows under the title.
 ![Searching the library](images/library-search.png)
 
 **Folders** keep related guides together. Type a folder name under a guide's title (use `/` for subfolders, e.g.
-`Accounts/Passwords`), then pick it from **All folders** on the list. A folder includes its subfolders.
+`Accounts/Passwords`), then pick it from **All folders** on the list. A folder includes its subfolders, so
+**Accounts** below also shows the guides in `Accounts/Passwords` and `Accounts/VPN`.
+
+![Guides in the Accounts folder](images/library-folders.png)
 
 ## Editor
 
@@ -100,6 +103,10 @@ can see the guide can comment and resolve, so a colleague can ask "is this still
 fix it and resolve it. Only the writer or an admin deletes a comment. The button turns orange while there are open
 comments.
 
+A question on one step, and the author's answer:
+
+![Comments on a step](images/editor-step-comments.png)
+
 ## History
 
 **🕘 History** lists earlier versions: Trailmark saves a copy before edits (at most every 10 minutes) and always
@@ -118,6 +125,14 @@ shows **Also in: Spanish**, the share pages link to each other, and if the origi
 offers **Update translation**.
 
 ![Comments, history, translation](images/editor-top.png)
+
+The Spanish copy, linked back to the original. The step text is translated and the labels in `**bold**` aren't:
+
+![A translated guide](images/editor-translation.png)
+
+On the share page, readers switch between the languages:
+
+![Languages on the share page](images/share-languages.png)
 
 ## Share
 
@@ -138,6 +153,8 @@ From that page (or **Download…** in the editor) people can:
 
 **Embed** copies an `<iframe>` for SharePoint, Confluence, Notion or any page that takes HTML. The embedded view is
 compact, always shows the latest version, and links to the full guide.
+
+![A guide embedded in an intranet page](images/embed.png)
 
 ## Pages: several guides in one document
 

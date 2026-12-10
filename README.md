@@ -55,12 +55,14 @@ Record with **Ctrl+Alt+R** (Windows app) or **Alt+Shift+R** (extension). Stoppin
 
 | | |
 |---|---|
+| [Getting started](docs/getting-started.md) | From a fresh server to a shared guide, step by step |
 | [Server setup](docs/server-setup.md) | Proxmox GPU passthrough, NVIDIA toolkit, Compose on CasaOS, settings, HTTPS |
 | [Accounts and libraries](docs/accounts.md) | First admin, invites, My guides and Shared, teams, devices |
 | [Windows app](docs/windows-app.md) | Install, sign in, whole screen / one app / region, hotkeys, privacy |
-| [Browser extension](docs/extension.md) | Install and record web apps |
-| [Editing and sharing](docs/editing-and-sharing.md) | Editor, AI polish, share links, PDF / HTML / Markdown |
+| [Browser extension](docs/extension.md) | Install, record web apps (iframes, drags, scrolling, shortcuts), blur before capture, Guide me |
+| [Editing and sharing](docs/editing-and-sharing.md) | Search and folders, editor, find private info, drawing, comments, history, AI polish and translation, share links, embeds, Word / PDF / HTML / Markdown, Pages |
 | [Racky integration](docs/racky.md) | Publish to Racky notes and doc sites |
+| [Troubleshooting](docs/troubleshooting.md) | Sign-in, recording, AI, Guide me and Windows app problems |
 | [API](docs/api.md) | For recorders and scripts |
 | [Dev log](docs/devlog.md) | What was built, decisions, bugs found and fixed |
 

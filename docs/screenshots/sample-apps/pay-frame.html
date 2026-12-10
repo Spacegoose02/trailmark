@@ -1,0 +1,7 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Finance portal</title><link rel="stylesheet" href="style.css">
+<style>body{background:#fafbfc;padding:6px 16px} label{margin-top:8px}</style></head><body>
+<div class="row"><div><label for="item">Item</label><input id="item" type="text" value="65 W USB-C charger"></div>
+<div><label for="cc">Cost centre</label><select id="cc"><option value="">Choose…</option><option>IT-Hardware</option><option>IT-Projects</option></select></div></div>
+<button id="approve" type="button">Approve purchase</button> <span id="done" class="saved" hidden>Approved</span>
+<script>document.getElementById('approve').onclick = () => { document.getElementById('done').hidden = false; };</script>
+</body></html>

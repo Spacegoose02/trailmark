@@ -13,8 +13,6 @@ For web apps the extension gives the cleanest steps: it reads the exact button, 
 
 ![Extension sign-in](images/extension-sign-in.png)
 
-![Extension settings, signed in](images/extension-options.png)
-
 ## Record
 
 Click the Trailmark icon in the toolbar, name the task, choose **My guides** (only you) or **Shared** (everyone),
@@ -48,12 +46,24 @@ The icon shows a red **REC** badge while recording. Open the popup to pause or s
 Field names come from `<label>`, `aria-label`, placeholder or nearby text. Screenshots are of the visible tab, taken
 the moment you click, with the element boxed and the click point marked.
 
-Pages reached by clicking a link don't get an extra step (the click already says it), and neither does scrolling the
-page does by itself, like jumping to an anchor or a feed loading more.
+Pages reached by clicking a link don't get an extra step (the click already says it). Neither does scrolling that
+the page does by itself, like jumping to an anchor or a feed loading more.
+
+A drag gets an arrow on its screenshot, from where you picked the item up to where you dropped it:
+
+![A drag step with its arrow](images/extension-drag-step.png)
+
+A scroll step is photographed where you stopped, and names the nearest heading:
+
+![A scroll step](images/extension-scroll-step.png)
 
 **Iframes and web components.** Clicks and typing inside embedded frames (payment forms, embedded apps, other
 sites' widgets) and inside web components (Salesforce Lightning and other apps built from custom elements) are
-recorded like any other, and the click mark lands in the right place on the tab's screenshot.
+recorded like any other, and the click mark lands in the right place on the tab's screenshot. Here the **Cost
+centre** dropdown is inside the finance portal's iframe, and the **High** button before it was inside a web
+component:
+
+![A step recorded inside an iframe](images/extension-iframe-step.png)
 
 ## Blur private info before the screenshot
 
@@ -68,6 +78,15 @@ is taken, the extension covers these on the page, so they never leave your brows
 - page elements matching CSS selectors you list (for example `.customer-name`).
 
 With **Include what I type** off, every filled-in field is blurred too.
+
+Here the requester's name (listed in the settings), email, phone number and IP address were covered before the
+picture was taken. The server never had the originals:
+
+![Private details blurred before the screenshot](images/extension-blur-before.png)
+
+The settings are on the extension's options page, under the sign-in:
+
+![Extension settings with blur options](images/extension-options.png)
 
 The boxes show for a split second while the screenshot is taken. You can still add or remove blur boxes in the
 editor, and the server's **Find private info** checks the screenshot again with OCR.
