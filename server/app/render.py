@@ -119,12 +119,13 @@ def render_page(page: dict, sections: list[dict], actions_html: str = "", auto_p
             summary = f'<p class="summary">{inline_md(g["description"])}</p>' if g.get("description") else ""
             body.append(f'<section class="page-guide" id="s{i}"><h3>{html.escape(g["title"])}</h3>{summary}'
                         f'{_steps_html(g, sec["img_src"])}</section>')
+            n = len(g["steps"])
             toc.append(f'<li><a href="#s{i}">{html.escape(g["title"])}</a> '
-                       f'<span class="muted">{len(g["steps"])} steps</span></li>')
+                       f'<span class="muted">{n} step{"s" if n != 1 else ""}</span></li>')
     date = time.strftime("%B %-d, %Y", time.localtime(page["updated_at"]))
     intro = f'<p class="summary">{inline_md(page["description"])}</p>' if page.get("description") else ""
     script = "<script>window.addEventListener('load',()=>setTimeout(()=>print(),300))</script>" if auto_print else ""
-    toc_html = f'<nav class="toc"><strong>Contents</strong><ol>{"".join(toc)}</ol></nav>' if toc else ""
+    toc_html = f'<nav class="toc"><strong>Contents</strong><ul>{"".join(toc)}</ul></nav>' if toc else ""
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(page["title"])}</title><style>{CSS}{PAGE_CSS}</style></head>
@@ -139,8 +140,8 @@ def render_page(page: dict, sections: list[dict], actions_html: str = "", auto_p
 
 PAGE_CSS = """
 .toc{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 22px;margin:24px 0}
-.toc ol{margin:8px 0 0;padding-left:20px}.toc li{margin:3px 0}.toc a{color:var(--ink)}
-.toc .toc-h{list-style:none;margin:12px 0 2px -20px;font-weight:700}
+.toc ul{margin:8px 0 0;padding-left:18px}.toc li{margin:3px 0}.toc a{color:var(--ink)}
+.toc .toc-h{list-style:none;margin:12px 0 2px -18px;font-weight:700}.muted{color:var(--muted)}
 .page-h{font-size:24px;margin:40px 0 8px;padding-top:8px;border-top:2px solid var(--line)}
 .page-guide{margin:28px 0 0}.page-guide h3{font-size:21px;margin:0 0 6px}
 .page-guide ol.steps{margin-top:14px}.page-text{font-size:16px}

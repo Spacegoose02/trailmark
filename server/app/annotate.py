@@ -90,8 +90,11 @@ def draw_shapes(img: Image.Image, shapes: list[dict]) -> Image.Image:
             font = _font(max(12, int(22 * unit)))
             x, y = s["x"] * W, s["y"] * H
             text = str(s["text"])[:200]
-            l, t_, r, b = d.textbbox((x, y), text, font=font)
             pad = 7 * unit
+            l, t_, r, b = d.textbbox((x, y), text, font=font)
+            if r + pad > W:  # keep labels inside the picture
+                x = max(pad, x - (r + pad - W))
+                l, t_, r, b = d.textbbox((x, y), text, font=font)
             d.rounded_rectangle([l - pad, t_ - pad, r + pad, b + pad], radius=6 * unit, fill=col)
             d.text((x, y), text, font=font, fill=(255, 255, 255))
     return img
