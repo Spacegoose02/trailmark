@@ -39,6 +39,42 @@ CREATE TABLE IF NOT EXISTS steps (
   created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS steps_guide ON steps(guide_id, position);
+CREATE TABLE IF NOT EXISTS guide_views (
+  guide_id TEXT NOT NULL REFERENCES guides(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  views INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (guide_id, day)
+);
+CREATE TABLE IF NOT EXISTS guide_versions (
+  id TEXT PRIMARY KEY,
+  guide_id TEXT NOT NULL REFERENCES guides(id) ON DELETE CASCADE,
+  created_at REAL NOT NULL,
+  user_id TEXT,
+  reason TEXT NOT NULL DEFAULT '',
+  data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS versions_guide ON guide_versions(guide_id, created_at);
+CREATE TABLE IF NOT EXISTS comments (
+  id TEXT PRIMARY KEY,
+  guide_id TEXT NOT NULL REFERENCES guides(id) ON DELETE CASCADE,
+  step_id TEXT,
+  user_id TEXT,
+  body TEXT NOT NULL,
+  resolved INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS comments_guide ON comments(guide_id, created_at);
+CREATE TABLE IF NOT EXISTS pages (
+  id TEXT PRIMARY KEY,
+  share_id TEXT UNIQUE NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  owner_id TEXT,
+  library TEXT NOT NULL DEFAULT 'private',
+  items TEXT NOT NULL DEFAULT '[]',
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
 """
 
 
@@ -58,6 +94,16 @@ MIGRATIONS = [
     "ALTER TABLE guides ADD COLUMN owner_id TEXT",
     "ALTER TABLE guides ADD COLUMN library TEXT NOT NULL DEFAULT 'shared'",
     "ALTER TABLE guides ADD COLUMN team TEXT NOT NULL DEFAULT ''",
+    # Drawn on the screenshot: arrows, boxes and text labels, as fractions of the original image.
+    "ALTER TABLE steps ADD COLUMN annotations TEXT NOT NULL DEFAULT '[]'",
+    # Crop of the screenshot ({x, y, w, h} fractions of the original), or '' for none.
+    "ALTER TABLE steps ADD COLUMN crop TEXT NOT NULL DEFAULT ''",
+    # Folders are labels like "Onboarding" or "Onboarding/Accounts".
+    "ALTER TABLE guides ADD COLUMN folder TEXT NOT NULL DEFAULT ''",
+    # Translations are their own guides, linked to the guide they were translated from.
+    "ALTER TABLE guides ADD COLUMN source_id TEXT",
+    "ALTER TABLE guides ADD COLUMN language TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE guides ADD COLUMN translated_at REAL",
 ]
 
 
@@ -115,6 +161,8 @@ def _step(row) -> dict:
     d = dict(row)
     d["target"] = json.loads(d["target"] or "{}")
     d["redactions"] = json.loads(d.get("redactions") or "[]")
+    d["annotations"] = json.loads(d.get("annotations") or "[]")
+    d["crop"] = json.loads(d["crop"]) if d.get("crop") else None
     d["highlight"] = bool(d["highlight"])
     d["has_shot"] = bool(d["has_shot"])
     return d
@@ -135,10 +183,22 @@ def create_guide(title: str, start_url: str = "", owner_id: str | None = None, l
     return get_guide(g["id"], with_steps=False)
 
 
+def _like(q: str) -> str:
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
 def list_guides(viewer_id: str | None = None, library: str | None = None, team: str | None = None,
-                see_all: bool = False) -> list[dict]:
-    """Guides a person can see: the shared library plus their own private guides."""
+                see_all: bool = False, q: str | None = None, folder: str | None = None) -> list[dict]:
+    """Guides a person can see: the shared library plus their own private guides.
+
+    `q` searches titles, summaries, step text and tips; every word must appear somewhere in the guide."""
     where, args = [], []
+    for word in (q or "").split()[:8]:
+        pat = _like(word.lower())
+        where.append(r"""(LOWER(g.title) LIKE ? ESCAPE '\' OR LOWER(g.description) LIKE ? ESCAPE '\'
+                     OR EXISTS (SELECT 1 FROM steps x WHERE x.guide_id=g.id
+                                AND (LOWER(x.text) LIKE ? ESCAPE '\' OR LOWER(x.tip) LIKE ? ESCAPE '\')))""")
+        args += [pat] * 4
     if not see_all:
         where.append("(g.library='shared' OR g.owner_id=?)")
         args.append(viewer_id)
@@ -150,7 +210,17 @@ def list_guides(viewer_id: str | None = None, library: str | None = None, team: 
     if team:
         where.append("g.team=?")
         args.append(team)
-    sql = f"""SELECT g.*, COUNT(s.id) AS step_count, u.display_name AS owner_name,
+    if folder:  # a folder includes its subfolders
+        where.append(r"(g.folder=? OR g.folder LIKE ? ESCAPE '\')")
+        args += [folder, _like(folder + "/")[1:]]
+    words = (q or "").split()
+    match_col, match_args = "NULL", []
+    if words:  # the first step that mentions the first word, shown under the title in results
+        match_col = r"(SELECT text FROM steps x WHERE x.guide_id=g.id AND LOWER(x.text) LIKE ? ESCAPE '\' ORDER BY position LIMIT 1)"
+        match_args = [_like(words[0].lower())]
+    args = match_args + args
+    sql = f"""SELECT g.*, COUNT(s.id) AS step_count, u.display_name AS owner_name, {match_col} AS match_text,
+                     (SELECT COALESCE(SUM(views), 0) FROM guide_views v WHERE v.guide_id=g.id) AS views,
                      (SELECT id FROM steps WHERE guide_id=g.id AND has_shot=1 ORDER BY position LIMIT 1) AS cover_step
               FROM guides g LEFT JOIN steps s ON s.guide_id=g.id LEFT JOIN users u ON u.id=g.owner_id
               {'WHERE ' + ' AND '.join(where) if where else ''}
@@ -187,8 +257,9 @@ def touch(c, guide_id):
 
 
 def update_guide(guide_id: str, fields: dict):
-    allowed = {k: v for k, v in fields.items() if k in ("title", "description", "library", "team", "owner_id")
-               and v is not None}
+    allowed = {k: v for k, v in fields.items()
+               if k in ("title", "description", "library", "team", "owner_id", "folder", "source_id", "language",
+                        "translated_at") and v is not None}
     if not allowed:
         return
     with conn() as c:
@@ -249,8 +320,14 @@ def update_step(step_id: str, fields: dict) -> dict | None:
             cols[k] = int(bool(fields[k]))
     if "target" in fields and fields["target"] is not None:
         cols["target"] = json.dumps(fields["target"])
-    if "redactions" in fields and fields["redactions"] is not None:
-        cols["redactions"] = json.dumps(fields["redactions"])
+    for k in ("redactions", "annotations"):
+        if k in fields and fields[k] is not None:
+            cols[k] = json.dumps(fields[k])
+    if "crop" in fields:
+        if fields["crop"] is not None:
+            cols["crop"] = json.dumps(fields["crop"]) if fields["crop"] else ""
+    if fields.get("clear_crop"):
+        cols["crop"] = ""
     if fields.get("clear_click"):
         cols["click_x"] = cols["click_y"] = None
     if cols:
@@ -282,3 +359,128 @@ def _remove_shots(step_id: str):
     for p in (shot_path(step_id), shot_path(step_id, True), SHOTS_DIR / f"{step_id}.r.jpg"):
         if p.exists():
             p.unlink()
+
+
+# ---------- Folders ----------
+
+def folders(viewer_id: str | None, see_all: bool = False) -> list[str]:
+    """Folder names in use on guides the person can see, with their parent folders."""
+    sql = "SELECT DISTINCT folder FROM guides WHERE folder<>''"
+    args = []
+    if not see_all:
+        sql += " AND (library='shared' OR owner_id=?)"
+        args.append(viewer_id)
+    with conn() as c:
+        names = [r[0] for r in c.execute(sql, args)]
+    out = set()
+    for n in names:
+        parts = n.split("/")
+        for i in range(1, len(parts) + 1):
+            out.add("/".join(parts[:i]))
+    return sorted(out, key=str.lower)
+
+
+# ---------- Views ----------
+
+def count_view(guide_id: str):
+    day = time.strftime("%Y-%m-%d")
+    with conn() as c:
+        c.execute("""INSERT INTO guide_views (guide_id, day, views) VALUES (?, ?, 1)
+                     ON CONFLICT(guide_id, day) DO UPDATE SET views=views+1""", (guide_id, day))
+
+
+def view_stats(guide_id: str, days: int = 30) -> dict:
+    since = time.strftime("%Y-%m-%d", time.localtime(time.time() - (days - 1) * 86400))
+    with conn() as c:
+        total = c.execute("SELECT COALESCE(SUM(views), 0) FROM guide_views WHERE guide_id=?", (guide_id,)).fetchone()[0]
+        rows = dict(c.execute("SELECT day, views FROM guide_views WHERE guide_id=? AND day>=?", (guide_id, since)).fetchall())
+    series = []
+    for i in range(days - 1, -1, -1):
+        d = time.strftime("%Y-%m-%d", time.localtime(time.time() - i * 86400))
+        series.append({"day": d, "views": rows.get(d, 0)})
+    return {"total": total, "last_30_days": sum(s["views"] for s in series), "days": series}
+
+
+# ---------- Comments ----------
+
+def list_comments(guide_id: str) -> list[dict]:
+    with conn() as c:
+        rows = c.execute("""SELECT k.*, u.display_name AS author FROM comments k LEFT JOIN users u ON u.id=k.user_id
+                            WHERE k.guide_id=? ORDER BY k.created_at""", (guide_id,)).fetchall()
+    return [{**dict(r), "resolved": bool(r["resolved"])} for r in rows]
+
+
+def add_comment(guide_id: str, step_id: str | None, user_id: str | None, body: str) -> dict:
+    cid = new_id()
+    with conn() as c:
+        c.execute("INSERT INTO comments (id, guide_id, step_id, user_id, body, created_at) VALUES (?,?,?,?,?,?)",
+                  (cid, guide_id, step_id, user_id, body, time.time()))
+    return get_comment(cid)
+
+
+def get_comment(cid: str) -> dict | None:
+    with conn() as c:
+        r = c.execute("""SELECT k.*, u.display_name AS author FROM comments k LEFT JOIN users u ON u.id=k.user_id
+                         WHERE k.id=?""", (cid,)).fetchone()
+    return {**dict(r), "resolved": bool(r["resolved"])} if r else None
+
+
+def set_comment(cid: str, resolved: bool):
+    with conn() as c:
+        c.execute("UPDATE comments SET resolved=? WHERE id=?", (int(resolved), cid))
+
+
+def delete_comment(cid: str):
+    with conn() as c:
+        c.execute("DELETE FROM comments WHERE id=?", (cid,))
+
+
+# ---------- Pages: several guides (plus headings and text) gathered into one document ----------
+
+def _page(r) -> dict:
+    d = dict(r)
+    d["items"] = json.loads(d["items"] or "[]")
+    return d
+
+
+def create_page(title: str, owner_id: str | None, library: str = "private") -> dict:
+    now = time.time()
+    pid = new_id()
+    with conn() as c:
+        c.execute("""INSERT INTO pages (id, share_id, title, owner_id, library, created_at, updated_at)
+                     VALUES (?,?,?,?,?,?,?)""", (pid, secrets.token_urlsafe(9), title or "Untitled page", owner_id,
+                                                  library if library in ("private", "shared") else "private", now, now))
+    return get_page(pid)
+
+
+def get_page(page_id: str = None, share_id: str = None) -> dict | None:
+    with conn() as c:
+        r = (c.execute("SELECT * FROM pages WHERE share_id=?", (share_id,)) if share_id
+             else c.execute("SELECT * FROM pages WHERE id=?", (page_id,))).fetchone()
+    return _page(r) if r else None
+
+
+def list_pages(viewer_id: str | None, see_all: bool = False) -> list[dict]:
+    sql = """SELECT p.*, u.display_name AS owner_name FROM pages p LEFT JOIN users u ON u.id=p.owner_id"""
+    args = []
+    if not see_all:
+        sql += " WHERE p.library='shared' OR p.owner_id=?"
+        args.append(viewer_id)
+    with conn() as c:
+        return [_page(r) for r in c.execute(sql + " ORDER BY p.updated_at DESC", args)]
+
+
+def update_page(page_id: str, fields: dict):
+    cols = {k: v for k, v in fields.items() if k in ("title", "description", "library") and v is not None}
+    if fields.get("items") is not None:
+        cols["items"] = json.dumps(fields["items"])
+    if not cols:
+        return
+    cols["updated_at"] = time.time()
+    with conn() as c:
+        c.execute(f"UPDATE pages SET {', '.join(f'{k}=?' for k in cols)} WHERE id=?", (*cols.values(), page_id))
+
+
+def delete_page(page_id: str):
+    with conn() as c:
+        c.execute("DELETE FROM pages WHERE id=?", (page_id,))

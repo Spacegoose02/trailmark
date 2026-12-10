@@ -127,29 +127,53 @@ async function showList() {
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   const lib = params.get('lib') || 'all';
   const team = params.get('team') || '';
-  const go = (l, t) => { const q = new URLSearchParams(); if (l !== 'all') q.set('lib', l); if (t) q.set('team', t); location.hash = `#/${q.toString() ? '?' + q : ''}`; };
-  const q = new URLSearchParams(); if (lib !== 'all') q.set('library', lib); if (team) q.set('team', team);
-  const [guides, teams] = await Promise.all([api(`/api/guides?${q}`), api('/api/teams')]);
+  const folder = params.get('folder') || '';
+  let query = params.get('q') || '';
+  const go = (l, t, f = folder) => {
+    const q = new URLSearchParams(); if (l !== 'all') q.set('lib', l); if (t) q.set('team', t); if (f) q.set('folder', f); if (query) q.set('q', query);
+    location.hash = `#/${q.toString() ? '?' + q : ''}`;
+  };
+  const [teams, folders] = await Promise.all([api('/api/teams'), api('/api/folders').catch(() => [])]);
 
   const tab = (key, label) => h('button', { class: `tab${lib === key ? ' on' : ''}`, onclick: () => go(key, team) }, label);
   const teamSel = h('select', { onchange: (e) => go(lib, e.target.value) }, h('option', { value: '' }, 'All teams'),
     teams.map((t) => h('option', { value: t, selected: t === team }, t)));
-  const grid = h('div', { class: 'grid' }, guides.map((g) => h('div', { class: 'gcard', onclick: () => (location.hash = `#/guide/${g.id}`) },
-    h('div', { class: 'cover', style: g.cover_url ? `background-image:url('${g.cover_url}')` : '' },
-      g.library === 'private' ? h('span', { class: 'pill' }, '🔒 Only you') : null),
-    h('div', { class: 'body' }, h('h3', {}, g.title),
-      h('div', { class: 'muted' }, `${g.step_count} step${g.step_count === 1 ? "" : "s"} · ${fmtDate(g.updated_at)}`),
-      h('div', { class: 'meta' }, g.owner_name ? h('span', {}, g.is_mine ? 'You' : g.owner_name) : null,
-        g.team ? h('span', { class: 'tag' }, g.team) : null)))));
-  const emptyText = lib === 'private' ? 'Nothing in your library yet. New recordings land here until you move them to Shared.'
-    : lib === 'shared' ? 'Nothing shared yet. Open one of your guides and switch it to Shared so the whole IT team can use it.'
-    : 'Start a recording, click through the task, then stop. Each click becomes a step with a screenshot.';
+  const folderSel = h('select', { onchange: (e) => go(lib, team, e.target.value) }, h('option', { value: '' }, 'All folders'),
+    folders.map((f) => h('option', { value: f, selected: f === folder }, f)));
+  const results = h('div');
+  const search = h('input', { type: 'search', class: 'search', placeholder: 'Search titles, steps and tips…', value: query,
+    oninput: debounce((e) => { query = e.target.value.trim(); load(); }, 250) });
+
+  async function load() {
+    const q = new URLSearchParams(); if (lib !== 'all') q.set('library', lib); if (team) q.set('team', team);
+    if (folder) q.set('folder', folder); if (query) q.set('q', query);
+    const guides = await api(`/api/guides?${q}`);
+    const grid = h('div', { class: 'grid' }, guides.map((g) => h('div', { class: 'gcard', onclick: () => (location.hash = `#/guide/${g.id}`) },
+      h('div', { class: 'cover', style: g.cover_url ? `background-image:url('${g.cover_url}')` : '' },
+        g.library === 'private' ? h('span', { class: 'pill' }, '🔒 Only you') : null),
+      h('div', { class: 'body' }, h('h3', {}, g.title),
+        g.match_text ? h('div', { class: 'match' }, g.match_text.replace(/\*\*|`/g, '')) : null,
+        h('div', { class: 'muted' }, `${g.step_count} step${g.step_count === 1 ? '' : 's'} · ${fmtDate(g.updated_at)}`
+          + (g.views ? ` · ${g.views} view${g.views === 1 ? '' : 's'}` : '')),
+        h('div', { class: 'meta' }, g.owner_name ? h('span', {}, g.is_mine ? 'You' : g.owner_name) : null,
+          g.folder ? h('span', { class: 'tag folder' }, `📁 ${g.folder}`) : null,
+          g.language ? h('span', { class: 'tag' }, g.language) : null,
+          g.team ? h('span', { class: 'tag' }, g.team) : null)))));
+    const emptyText = query ? `Nothing matches "${query}". Try fewer or shorter words.`
+      : lib === 'private' ? 'Nothing in your library yet. New recordings land here until you move them to Shared.'
+      : lib === 'shared' ? 'Nothing shared yet. Open one of your guides and switch it to Shared so the whole IT team can use it.'
+      : 'Start a recording, click through the task, then stop. Each click becomes a step with a screenshot.';
+    results.replaceChildren(guides.length ? grid : h('div', { class: 'empty' }, h('h3', {}, 'No guides here'), h('p', { class: 'muted' }, emptyText)));
+  }
   view.replaceChildren(
     h('h1', {}, 'Guides'),
     h('p', { class: 'muted' }, 'Record a task with the Trailmark Windows app or browser extension, and it shows up here.'),
+    search,
     h('div', { class: 'tabs' }, tab('all', 'Everything'), tab('private', 'My guides'), tab('shared', 'Shared with everyone'),
-      h('span', { class: 'spacer' }), teams.length ? teamSel : null),
-    guides.length ? grid : h('div', { class: 'empty' }, h('h3', {}, 'No guides here'), h('p', { class: 'muted' }, emptyText)));
+      h('span', { class: 'spacer' }), folders.length ? folderSel : null, teams.length ? teamSel : null),
+    results);
+  await load();
+  if (query) search.focus();
 }
 
 // ---------- Account: password and signed-in devices ----------

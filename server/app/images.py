@@ -1,8 +1,8 @@
 """Screenshot files for a step.
 
   <id>.jpg     the original upload (never served once anything is blurred)
-  <id>.r.jpg   with blurred areas applied (only when the step has some)
-  <id>.a.jpg   blurred areas + the click highlight (served when highlight is on)
+  <id>.r.jpg   blurred areas, drawn arrows/boxes/labels and the crop applied (only when the step has any)
+  <id>.a.jpg   the same plus the click highlight (served when highlight is on)
 
 Everything that leaves the server (share pages, exports, AI, Racky) goes through `served_file`, so blurred
 areas are never sent anywhere.
@@ -13,7 +13,7 @@ from pathlib import Path
 from PIL import Image, ImageFilter
 
 from . import db
-from .annotate import annotate
+from .annotate import annotate, apply_crop, draw_shapes
 
 
 def redacted_path(step_id: str) -> Path:
@@ -39,25 +39,39 @@ def redact(raw: bytes, boxes: list[dict]) -> bytes:
     return buf.getvalue()
 
 
+def _jpeg(img: Image.Image) -> bytes:
+    buf = BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=86)
+    return buf.getvalue()
+
+
+def _finish(raw: bytes, step: dict) -> bytes:
+    """Drawn shapes, then the crop, on top of an already blurred (and maybe highlighted) picture."""
+    img = Image.open(BytesIO(raw))
+    return _jpeg(apply_crop(draw_shapes(img, step.get("annotations") or []), step.get("crop")))
+
+
 def render(step: dict):
-    """(Re)build the derived files for a step from its original screenshot."""
+    """(Re)build the derived files for a step from its original screenshot.
+
+    Order: blur, click highlight, drawn shapes, crop. Blur comes first so nothing drawn on top hides a
+    leak, and crop comes last so the coordinates of everything else stay relative to the original."""
     raw_p = db.shot_path(step["id"])
     if not raw_p.exists():
         return
     raw = raw_p.read_bytes()
     r = redacted_path(step["id"])
     boxes = step.get("redactions") or []
-    if boxes:
-        base = redact(raw, boxes)
-        r.write_bytes(base)
-    else:
-        base = raw
-        if r.exists():
-            r.unlink()
+    extras = bool(step.get("annotations") or step.get("crop"))
+    base = redact(raw, boxes) if boxes else raw
+    if boxes or extras:
+        r.write_bytes(_finish(base, step) if extras else base)
+    elif r.exists():
+        r.unlink()
     ann = annotate(base, step)
     a = db.shot_path(step["id"], True)
     if ann:
-        a.write_bytes(ann)
+        a.write_bytes(_finish(ann, step) if extras else ann)
     elif a.exists():
         a.unlink()
 

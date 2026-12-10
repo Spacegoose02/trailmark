@@ -99,3 +99,6 @@ table.users{width:100%;border-collapse:collapse;background:#fff;border:1px solid
 .racky-status{color:var(--muted)}
 .racky-status.err{color:#b42318}
 .racky button{font-size:13px;padding:4px 10px}
+.search{width:100%;margin-top:16px;padding:11px 14px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:15px}
+.match{font-size:13px;color:#475069;margin:2px 0 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag.folder{background:#fff3dc;color:#8a5a00}
