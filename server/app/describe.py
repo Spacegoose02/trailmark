@@ -29,6 +29,17 @@ def describe(ev: dict) -> str:
         return f"Select **{(ev.get('value') or '').replace('*', '')}** from {_b(label)}"
     if kind == "key":
         return f"Press **{ev.get('value', 'Enter')}**"
+    if kind == "drag":
+        drop = t.get("drop") or {}
+        to = (drop.get("label") or "").strip().replace("*", "")
+        return f"Drag {_b(label)} onto **{to}**" if to else f"Drag {_b(label)}"
+    if kind == "scroll":
+        way = "up" if ev.get("value") == "up" else "down"
+        where = f" in {_b(label)}" if label else ""
+        anchor = (ev.get("anchor") or "").strip().replace("*", "")
+        return f"Scroll {way}{where} to **{anchor}**" if anchor else f"Scroll {way}{where}"
+    if t.get("button") == "right":
+        return f"Right-click {_b(label)}"
     # click
     if role in ("checkbox", "switch"):
         verb = "Uncheck" if t.get("checked") else "Check"

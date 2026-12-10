@@ -2,6 +2,38 @@
 
 What was built, why, and what broke along the way. Newest first.
 
+## 2026-12-10 (evening): capture gaps in the extension
+
+A second look at capture against Scribe, Tango and iorad found three gaps in the browser extension. All three are
+fixed.
+
+**Iframes and web components.** `content.js` now runs in every frame (`all_frames`, `match_about_blank`). Clicks
+read the real element from `composedPath()`, so a button inside a shadow root gets its own name, and `change` is
+also attached to each open shadow root (it doesn't cross them). Selectors inside components are written as
+`host >> inner`, and Guide me follows them. For a step from an iframe, the background worker walks up the frames
+(`webNavigation.getFrame`) and asks each parent where its child sits: the child posts a one-time token to its
+parent window, and the parent finds the iframe whose `contentWindow` sent it. That works across origins, and
+`chrome.runtime.getFrameId` (not in every Chromium) is used when present. Coordinates are shifted onto the tab's
+screenshot.
+
+**Blur before capture.** Before each `captureVisibleTab`, `executeScript` runs `__tmMask` in every frame: it finds
+matches of the server's patterns (and the person's words) in text nodes and field values, plus `data-private` and
+custom selectors, and lays `backdrop-filter` boxes over them in a closed shadow root shown as a manual popover, so
+it sits in the top layer above modal dialogs. Two animation frames later the screenshot is taken, and the boxes come
+off.
+
+**More inputs.** Right-click (`target.button = "right"`), shortcuts as `key` steps (editing keys inside fields are
+ignored), drags (a click waits for its upload, not its screenshot, until the button comes back up; HTML5 drag and
+drop is followed through `dragstart`/`dragend`), scrolling (sent when it stops, only after wheel, touch, keys or the
+scrollbar, measured from where the area last came to rest because the browser can scroll before the wheel event
+reaches the page), range sliders as `select`, and `webNavigation` for typed addresses, bookmarks, Back/Forward
+(also in single-page apps) and Reload, plus tab and window switches. The server accepts `drag` and `scroll`, writes
+their text and draws an arrow for drags.
+
+Tested end to end in Chromium with the extension loaded: a page with a cross-origin iframe, a web component, a
+drag-and-drop board and private text recorded the right 15 steps, with the blur, the iframe click and the drag arrow
+in the right places.
+
 ## 2026-12-10: closing the gaps with Scribe
 
 Compared Trailmark with Scribe, Tango and iorad, then built everything on the list.

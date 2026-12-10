@@ -1,4 +1,5 @@
 """Draw the click highlight onto a screenshot with Pillow."""
+import math
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -36,6 +37,16 @@ def annotate(raw: bytes, step: dict) -> bytes | None:
     r = 16 * scale
     d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=ACCENT + (90,), outline=ACCENT + (255,), width=max(2, int(3 * scale)))
     d.ellipse([cx - 4 * scale, cy - 4 * scale, cx + 4 * scale, cy + 4 * scale], fill=ACCENT + (255,))
+    drop = (step.get("target") or {}).get("drop") if step.get("kind") == "drag" else None
+    if drop and drop.get("x") is not None and drop.get("y") is not None:
+        # A drag: an arrow from where it was picked up to where it was let go.
+        dx, dy = drop["x"] * scale, drop["y"] * scale
+        w = max(3, int(4 * scale))
+        d.line([cx, cy, dx, dy], fill=ACCENT + (255,), width=w)
+        ang = math.atan2(dy - cy, dx - cx)
+        head = 16 * scale
+        d.polygon([(dx, dy), (dx - head * math.cos(ang - 0.45), dy - head * math.sin(ang - 0.45)),
+                   (dx - head * math.cos(ang + 0.45), dy - head * math.sin(ang + 0.45))], fill=ACCENT + (255,))
 
     out = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
     buf = BytesIO()

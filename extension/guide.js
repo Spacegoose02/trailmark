@@ -84,12 +84,25 @@
   }
   const matches = (el, label) => { if (!label) return true; const l = labelOf(el); return l === label || l.startsWith(label) || (label.length > 3 && l.includes(label)); };
 
+  // "host >> inner" selectors were recorded inside web components: follow them into open shadow roots.
+  function deepQuery(selector) {
+    let root = document, el = null;
+    for (const part of selector.split(' >> ')) {
+      if (!root) return null;
+      el = root.querySelector(part);
+      root = el?.shadowRoot;
+    }
+    return el;
+  }
+
+  const NO_TARGET = ['note', 'navigate', 'key', 'scroll'];
+
   function findTarget(step) {
     const t = step.target || {};
     const label = norm(t.label);
     if (t.selector) {
       try {
-        const el = document.querySelector(t.selector);
+        const el = deepQuery(t.selector);
         // An id is reliable; a positional selector only counts when the label still matches.
         if (el && visible(el) && (/^#[\w-]+$/.test(t.selector) || matches(el, label))) return el;
       } catch { /* invalid selector */ }
@@ -137,9 +150,10 @@
     if (index >= steps.length) return finished();
     const step = steps[index];
     if (step.kind === 'navigate' && samePage(step.url, location.href)) return go(index + 1);
-    target = step.kind === 'note' || step.kind === 'navigate' ? null : findTarget(step);
-    renderCard(step, index, steps.length, !target && step.kind !== 'note');
-    if (!target && step.kind !== 'note' && step.kind !== 'navigate') {
+    const noTarget = NO_TARGET.includes(step.kind);
+    target = noTarget ? null : findTarget(step);
+    renderCard(step, index, steps.length, !target && !noTarget);
+    if (!target && !noTarget) {
       // Pages often draw their buttons a moment after loading: keep looking for a few seconds.
       const started = Date.now();
       const retry = () => {
@@ -161,7 +175,9 @@
     else if (missing && elsewhere) warn = `This step happens on another page.`;
     else if (missing) warn = label ? `Can't see <b>${esc(label)}</b> on this page yet. Scroll, open the right menu, or do it yourself and press Next.`
       : 'Do this step yourself, then press Next.';
-    const actionHint = step.kind === 'type' ? 'Type it in, then press Next (or Enter).' : step.kind === 'note' ? '' : target ? 'Do it on the page to go on.' : '';
+    const actionHint = step.kind === 'type' ? 'Type it in, then press Next (or Enter).' : step.kind === 'note' ? ''
+      : step.kind === 'key' || step.kind === 'scroll' || step.kind === 'drag' ? 'Do it on the page, then press Next.'
+        : target ? 'Do it on the page to go on.' : '';
     card.hidden = false;
     card.innerHTML = `<div class="top"><b>Guide me</b><span>Step ${index + 1} of ${total} · ${esc(state.guide.title)}</span><button class="x" title="Stop the walkthrough" data-a="exit">×</button></div>
       <div class="text">${md(step.text)}</div>
@@ -170,7 +186,7 @@
       <div class="row">${actionHint ? `<span style="font-size:12px;color:#667085">${actionHint}</span>` : ''}<span class="sp"></span>
         ${index ? '<button class="b" data-a="back">Back</button>' : ''}
         ${elsewhere && (missing || step.kind === 'navigate') ? '<button class="b p" data-a="open">Open the page</button>' : ''}
-        <button class="b ${target && step.kind === 'click' ? '' : 'p'}" data-a="next">${index + 1 === total ? 'Finish' : 'Next'}</button></div>
+        <button class="b ${target && step.kind === 'click' && step.target?.button !== 'right' ? '' : 'p'}" data-a="next">${index + 1 === total ? 'Finish' : 'Next'}</button></div>
       <div class="bar"><i style="width:${((index + 1) / total) * 100}%"></i></div>`;
     card.querySelector('[data-a=exit]').onclick = () => { send({ type: 'tm:guide-stop' }); teardown(); };
     card.querySelector('[data-a=next]').onclick = () => go(index + 1);
@@ -228,7 +244,12 @@
     if (!state || !target || !inTarget(e)) return;
     const step = state.guide.steps[state.index];
     // Move on straight away: the click may load another page, and the next step shows up there.
-    if (step.kind === 'click') go(state.index + 1);
+    if (step.kind === 'click' && step.target?.button !== 'right') go(state.index + 1);
+  }, true);
+  document.addEventListener('contextmenu', (e) => {
+    if (!state || !target || !inTarget(e)) return;
+    const step = state.guide.steps[state.index];
+    if (step.kind === 'click' && step.target?.button === 'right') go(state.index + 1);
   }, true);
   document.addEventListener('change', (e) => {
     if (!state || !target || !inTarget(e)) return;
@@ -240,7 +261,7 @@
     if (state.guide.steps[state.index].kind === 'type') { const idx = state.index; setTimeout(() => state?.index === idx && go(idx + 1), 150); }
   }, true);
   document.addEventListener('focusout', (e) => {
-    if (!state || !target || e.target !== target) return;
+    if (!state || !target || (e.composedPath?.()[0] || e.target) !== target) return;
     const step = state.guide.steps[state.index];
     if (step.kind === 'type' && (target.value || target.innerText || '').trim()) go(state.index + 1);
   }, true);
