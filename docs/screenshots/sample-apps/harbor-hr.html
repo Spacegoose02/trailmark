@@ -1,0 +1,14 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Harbor HR · Time off</title><link rel="stylesheet" href="style.css"></head>
+<body><header><b>Harbor HR</b><a href="#">Home</a><a class="on" href="#">Time off</a><a href="#">Payslips</a><a href="#">Directory</a><span class="me">Alex Morgan</span></header>
+<main><form class="card" id="f" onsubmit="event.preventDefault(); document.getElementById('ok').hidden = false; this.hidden = true;">
+<h1>Request time off</h1>
+<label for="type">Leave type</label>
+<select id="type"><option value="">Choose…</option><option>Vacation</option><option>Sick leave</option><option>Parental leave</option><option>Unpaid leave</option></select>
+<div class="row"><div><label for="from">First day</label><input id="from" type="date"></div>
+<div><label for="to">Last day</label><input id="to" type="date"></div></div>
+<label for="note">Note for your manager</label><textarea id="note" rows="3"></textarea>
+<label class="check"><input type="checkbox" id="cover"> I've arranged cover for my shifts</label>
+<button type="submit">Submit request</button>
+</form>
+<div class="card" id="ok" hidden><h1>Request sent</h1><p class="muted">Your manager will get an email and can approve it from their inbox.</p></div>
+</main></body></html>

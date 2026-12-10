@@ -2,6 +2,23 @@
 
 What was built, why, and what broke along the way. Newest first.
 
+## 2026-12-10 (night): docs and screenshots caught up
+
+An audit of the docs against v0.3.0 found every feature described, but most screenshots were from before it: the
+README's editor and share page had no Guide me, Word, Embed, Pages, History, Comments or Translate, the extension
+settings had no blur options, and the blur shot still showed the old **Done blurring** button. Comments,
+translation, embeds, folders and the new recording steps had no pictures at all.
+
+**One script for every screenshot.** `docs/screenshots/run.sh` starts a fresh server, a stand-in model and two
+sample apps, loads the extension into Chromium under Xvfb, records two real guides, and photographs everything (40
+images plus the example PDF). The recordings go through the real extension, so they also test it: the service desk
+recording covers a web component, a cross-origin iframe, Ctrl+S, a drag, scrolling and a right-click, with the
+requester's details blurred before capture. Racky and the Windows app aren't covered (they need Racky running and a
+real PC).
+
+**New pages.** [Getting started](getting-started.md) goes from a fresh server to a shared guide, and
+[Troubleshooting](troubleshooting.md) collects the error messages and limits that were spread over the other pages.
+
 ## 2026-12-10 (evening): capture gaps in the extension
 
 A second look at capture against Scribe, Tango and iorad found three gaps in the browser extension. All three are
