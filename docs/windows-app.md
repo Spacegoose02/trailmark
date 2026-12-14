@@ -8,8 +8,10 @@ and uploads each step to your server.
 
 ## Install
 
-1. Download `Trailmark.exe`: in the repo, **Actions → Build Windows recorder → latest run → Artifacts**, or from
-   **Releases** once a version tag (`v0.1.0`) is pushed.
+1. Download `Trailmark.exe`: in Trailmark, open **Get the recorder** and click **Download Trailmark.exe**. That
+   gets the latest release from GitHub. To serve it from your own server instead (no internet needed), put a copy
+   in the data folder as `downloads/Trailmark.exe` (`/DATA/AppData/trailmark/data/downloads/Trailmark.exe` with
+   the default compose file). It's also on the repo's **Releases** page.
 2. Run it. SmartScreen warns because the file isn't code-signed: **More info → Run anyway**.
 3. The settings window opens the first time: enter the **Server URL** (`http://<server-ip>:8080`), then your
    Trailmark **username and password** and click **Sign in**. Your password isn't saved: this PC gets its own key,

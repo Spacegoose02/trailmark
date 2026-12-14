@@ -1,0 +1,7 @@
+# The image is built from the repository root; only server/ and extension/ are copied in.
+*
+!server/requirements.txt
+!server/app/
+!extension/
+**/__pycache__
+**/*.pyc

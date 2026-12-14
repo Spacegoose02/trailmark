@@ -98,6 +98,9 @@ try {
   await samPage.getByRole('button', { name: 'Save password and sign in' }).click();
   await samPage.getByRole('heading', { name: 'Guides', exact: true }).waitFor();
   tokens.sam = await samPage.evaluate(() => localStorage.getItem('tm_token'));
+  await samPage.goto(`${SERVER}/app/#/download`);
+  await samPage.getByRole('heading', { name: 'Get the recorder' }).waitFor();
+  await shot(samPage, 'get-the-recorder', { fullPage: true });
 
   // ---------- Extension: sign in and settings ----------
   const opt = await ctx.newPage();

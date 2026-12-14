@@ -60,6 +60,7 @@ instead of adding one.
 | GET / POST | `/api/pages` | Pages you can see / `{ title, description?, library?, items? }` |
 | GET / PATCH / DELETE | `/api/pages/{id}` | `items` is the whole list: `{ type: "heading" \| "text", text }` or `{ type: "guide", guide_id }` |
 | GET | `/api/integrations` | `{ ai, racky }` |
+| GET | `/api/downloads` | `{ server_url, windows: { url, from_server, size }, extension: { url, version } \| null }` for **Get the recorder** |
 | POST / DELETE | `/api/guides/{id}/racky` | Publish (`{ force? }`; 409 if edited in Racky) / unlink |
 
 ## Public
@@ -73,3 +74,5 @@ instead of adding one.
 | `/g/{share_id}/img/{step_id}.jpg` | Screenshot (highlighted unless turned off) |
 | `/g/{share_id}/export.html` | Self-contained HTML download |
 | `/g/{share_id}/export.md.zip` | Markdown + images |
+| `/download/trailmark-extension.zip` | The browser extension this server was built with |
+| `/download/Trailmark.exe` | The Windows app: `<data>/downloads/Trailmark.exe` if present, otherwise a redirect to the latest release |
