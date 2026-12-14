@@ -144,3 +144,13 @@ button.has-comments{border-color:var(--accent);color:var(--accent);font-weight:6
 .item-t{flex:3;border:1px solid var(--line);border-radius:8px;padding:6px 10px;resize:vertical}
 .add-items{display:flex;gap:8px;margin-top:10px}
 .add-items select{max-width:340px}
+a.button{display:inline-block;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 13px;color:var(--ink);text-decoration:none;white-space:nowrap}
+a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.empty a.button{margin-top:8px}
+.dl-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.dl-head p{margin:0}
+.install-steps{margin:14px 0 6px;padding-left:22px}
+.install-steps li{margin:4px 0}
+.install-steps code{background:#eef0f6;border-radius:5px;padding:1px 6px;font-size:13px}
+.panel .share{max-width:520px}
+.panel .share code{max-width:none;flex:1}

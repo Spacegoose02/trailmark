@@ -163,7 +163,8 @@ async function showList() {
       : lib === 'private' ? 'Nothing in your library yet. New recordings land here until you move them to Shared.'
       : lib === 'shared' ? 'Nothing shared yet. Open one of your guides and switch it to Shared so the whole IT team can use it.'
       : 'Start a recording, click through the task, then stop. Each click becomes a step with a screenshot.';
-    results.replaceChildren(guides.length ? grid : h('div', { class: 'empty' }, h('h3', {}, 'No guides here'), h('p', { class: 'muted' }, emptyText)));
+    results.replaceChildren(guides.length ? grid : h('div', { class: 'empty' }, h('h3', {}, 'No guides here'), h('p', { class: 'muted' }, emptyText),
+      query ? null : h('a', { class: 'button', href: '#/download' }, 'Get the Windows app or browser extension')));
   }
   view.replaceChildren(
     h('h1', {}, 'Guides'),
@@ -202,8 +203,49 @@ async function showAccount() {
     h('p', { class: 'muted' }, `${info.username}${info.team ? ' · ' + info.team : ''}${info.is_admin ? ' · admin' : ''}`),
     info.system ? h('p', { class: 'panel' }, 'You are using the server key. Create a personal account from the Users page and sign in with that instead.') : h('div', { class: 'cols' },
       h('div', { class: 'panel' }, h('h2', {}, 'Signed-in devices'),
-        h('p', { class: 'muted' }, 'Every browser, Windows app and extension you sign in from gets its own key. Sign out one you no longer use.'), devList),
+        h('p', { class: 'muted' }, 'Every browser, Windows app and extension you sign in from gets its own key. Sign out one you no longer use.'), devList,
+        h('p', { class: 'muted small' }, 'Recording on another computer? ', h('a', { href: '#/download' }, 'Get the Windows app or browser extension'), '.')),
       pwForm));
+}
+
+// ---------- Get the recorder: Windows app and browser extension downloads ----------
+
+async function showDownloads() {
+  const d = await api('/api/downloads');
+  const server = d.server_url || location.origin;
+  const copy = (text, what) => navigator.clipboard.writeText(text).then(() => toast(`${what} copied`));
+  const serverBox = h('div', { class: 'share' }, h('code', {}, server), h('button', { onclick: () => copy(server, 'Server URL') }, 'Copy'));
+  const user = me.system ? 'your username' : me.username;
+  const steps = (...items) => h('ol', { class: 'install-steps' }, items.map((i) => h('li', {}, ...[i].flat())));
+  const ext = d.extension;
+  const onWindows = /Windows/.test(navigator.userAgent);
+
+  const winCard = h('div', { class: 'panel dl' },
+    h('div', { class: 'dl-head' }, h('div', {}, h('h2', {}, 'Windows app'),
+      h('p', { class: 'muted' }, 'Records clicks and typing in any Windows program: the whole screen, one app window or a region you draw.')),
+      h('a', { class: 'button primary', href: d.windows.url, download: 'Trailmark.exe' }, 'Download Trailmark.exe')),
+    steps('Run Trailmark.exe. Windows SmartScreen warns because the file isn’t code-signed: choose More info, then Run anyway.',
+      ['Enter the server URL above, then sign in as ', h('strong', {}, user), ' with your Trailmark password.'],
+      'Press Ctrl+Alt+R to start and stop a recording. The guide opens here when you stop.'),
+    h('p', { class: 'muted small' }, d.windows.from_server ? 'Served from this Trailmark server.' : 'The latest release, downloaded from GitHub.'));
+
+  const extCard = h('div', { class: 'panel dl' },
+    h('div', { class: 'dl-head' }, h('div', {}, h('h2', {}, 'Browser extension'),
+      h('p', { class: 'muted' }, 'For Chrome and Edge. Records web apps with exact button and field names, and plays guides with Guide me.')),
+      ext ? h('a', { class: 'button primary', href: ext.url, download: '' }, `Download extension${ext.version ? ' ' + ext.version : ''} (.zip)`) : null),
+    ext ? steps('Unzip the download somewhere it can stay, for example Documents. Chrome loads it from that folder every time.',
+      ['Open ', h('code', {}, 'chrome://extensions'), ' (Edge: ', h('code', {}, 'edge://extensions'), ') and turn on Developer mode.'],
+      'Click Load unpacked and pick the trailmark-extension folder you unzipped.',
+      ['The settings page opens. Enter the server URL above, then sign in as ', h('strong', {}, user), '.'],
+      'Press Alt+Shift+R, or click the Trailmark icon, to record.')
+      : h('p', { class: 'muted' }, 'This server was built without the extension. Load the extension/ folder from the Trailmark source instead.'),
+    ext ? h('p', { class: 'muted small' }, 'Updating? Unzip the new version over the old folder, then press Reload on the extensions page.') : null);
+
+  view.replaceChildren(
+    h('h1', {}, 'Get the recorder'),
+    h('p', { class: 'muted' }, 'Install one of these, sign in with your Trailmark account, and every recording lands in your guides.'),
+    h('div', { class: 'panel' }, h('h2', {}, 'Server URL'), h('p', { class: 'muted' }, 'Both recorders ask for this the first time.'), serverBox),
+    ...(onWindows ? [winCard, extCard] : [extCard, winCard]));
 }
 
 // ---------- Admin: invite and manage people ----------
@@ -255,7 +297,8 @@ async function showAdmin() {
   };
   view.replaceChildren(
     h('h1', {}, 'People'),
-    h('p', { class: 'muted' }, 'Everyone gets a private library and can share guides with the whole team. Teams are just labels for filtering.'),
+    h('p', { class: 'muted' }, 'Everyone gets a private library and can share guides with the whole team. Teams are just labels for filtering. ',
+      'Once they\u2019ve signed in, they can install a recorder from ', h('a', { href: '#/download' }, 'Get the recorder'), '.'),
     add, linkBox,
     h('table', { class: 'users' }, h('thead', {}, h('tr', {}, ['Person', 'Team', 'Status', 'Role', ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, users.map(row))));
@@ -768,6 +811,7 @@ async function route() {
     else if (pm) await showPage(pm[1]);
     else if (location.hash.startsWith('#/pages')) await showPages();
     else if (location.hash.startsWith('#/account')) await showAccount();
+    else if (location.hash.startsWith('#/download')) await showDownloads();
     else if (location.hash.startsWith('#/admin')) await showAdmin();
     else await showList();
   } catch (e) { if (e.message !== 'unauthorized') toast(e.message); }

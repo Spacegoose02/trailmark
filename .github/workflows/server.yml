@@ -22,4 +22,4 @@ jobs:
       - name: Check extension scripts parse
         run: for f in extension/*.js; do node --check "$f"; done
       - name: Build Docker image
-        run: docker build -t trailmark-server:ci server
+        run: docker build -t trailmark-server:ci -f server/Dockerfile .

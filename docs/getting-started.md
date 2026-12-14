@@ -20,8 +20,14 @@ password.
 
 ## 3. Install the extension and sign in
 
-Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked** and pick
-the `extension/` folder. The settings page opens: enter the server URL, your username and password, and **Sign in**.
+Click **Get the recorder** at the top of Trailmark. It has the Windows app and the browser extension, the server URL
+to copy, and the steps for each. Send your team there too.
+
+![Get the recorder](images/get-the-recorder.png)
+
+Download the extension and unzip it. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer
+mode**, click **Load unpacked** and pick the `trailmark-extension` folder. The settings page opens: enter the server
+URL, your username and password, and **Sign in**.
 
 ![Extension sign-in](images/extension-sign-in.png)
 

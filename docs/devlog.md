@@ -2,6 +2,23 @@
 
 What was built, why, and what broke along the way. Newest first.
 
+## 2026-12-14: Get the recorder
+
+Installing a recorder meant finding the extension folder in the source or the exe in GitHub Actions. Now the app has
+a **Get the recorder** page (top bar, empty library, account page, People intro) with both downloads, the server URL
+to copy and the install steps, Windows app first on Windows.
+
+**Extension.** The server image is now built from the repository root so it can carry `extension/`, and
+`/download/trailmark-extension.zip` zips it on request into one `trailmark-extension/` folder. The version shown
+comes from its `manifest.json`, so it always matches the server.
+
+**Windows app.** It's built on Windows runners and can't go in the Linux image, so `/download/Trailmark.exe`
+redirects to `releases/latest/download/Trailmark.exe` (the repo is public). A copy at `<data>/downloads/Trailmark.exe`
+wins, for servers without internet; `TRAILMARK_WINDOWS_URL` points somewhere else.
+
+Both download links work without signing in: a browser download can't send the bearer token, and both recorders are
+open source anyway. The page itself is for signed-in people.
+
 ## 2026-12-10 (night): docs and screenshots caught up
 
 An audit of the docs against v0.3.0 found every feature described, but most screenshots were from before it: the

@@ -4,14 +4,18 @@ For web apps the extension gives the cleanest steps: it reads the exact button, 
 
 ## Install
 
-1. Get the code (`git clone` or **Code → Download ZIP** on GitHub).
+1. In Trailmark, open **Get the recorder** and click **Download extension**. Unzip it somewhere it can stay (Chrome
+   loads it from that folder every time). Without a server, the `extension/` folder of the source works the same.
 2. Open `chrome://extensions` (Edge: `edge://extensions`) and turn on **Developer mode**.
-3. **Load unpacked** → pick the `extension/` folder.
+3. **Load unpacked** → pick the `trailmark-extension` folder you unzipped.
 4. The settings page opens. Enter the server URL, then your Trailmark **username and password**, and **Sign in**.
    The password isn't stored; this browser gets its own key (it stays on this device and doesn't sync to your
    other browsers). **Test connection** checks it.
 
 ![Extension sign-in](images/extension-sign-in.png)
+
+To update, download the new zip from **Get the recorder**, unzip it over the old folder and press **Reload** on the
+extensions page. The server always offers the extension version it was built with.
 
 ## Record
 

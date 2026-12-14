@@ -5,7 +5,9 @@ name: trailmark
 
 services:
   trailmark:
-    build: ./server
+    build:
+      context: .
+      dockerfile: server/Dockerfile
     image: trailmark-server:latest
     container_name: trailmark
     restart: unless-stopped

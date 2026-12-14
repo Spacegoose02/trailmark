@@ -390,3 +390,36 @@ def test_replace_screenshot_and_manual_steps(client, app_env):
     steps = client.get(f"/api/guides/{g['id']}", headers=H).json()["steps"]
     assert [s["id"] for s in steps] == [a["id"], m["id"], c["id"], end["id"]]
     assert steps[1]["text"] == "Wait for the green tick" and steps[1]["image_url"] is None
+
+
+def test_downloads(client, app_env, tmp_path):
+    main = app_env[0]
+    assert client.get("/api/downloads").status_code == 401
+    d = client.get("/api/downloads", headers=H).json()
+    assert d["server_url"] == "http://guides.test"
+    assert d["extension"]["version"] == json.loads((main._extension_dir() / "manifest.json").read_text())["version"]
+
+    # The extension zip unpacks to one folder that Chrome can load.
+    r = client.get(d["extension"]["url"])
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    assert f'trailmark-extension-{d["extension"]["version"]}.zip' in r.headers["content-disposition"]
+    names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+    assert "trailmark-extension/manifest.json" in names and "trailmark-extension/icons/icon128.png" in names
+    assert all(n.startswith("trailmark-extension/") for n in names)
+
+    # Windows app: the latest GitHub release, unless the server has its own copy.
+    assert d["windows"]["from_server"] is False
+    r = client.get(d["windows"]["url"], follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"].endswith("/releases/latest/download/Trailmark.exe")
+    (tmp_path / "downloads").mkdir()
+    (tmp_path / "downloads" / "Trailmark.exe").write_bytes(b"MZ fake exe")
+    assert client.get("/api/downloads", headers=H).json()["windows"] == {
+        "url": "/download/Trailmark.exe", "from_server": True, "size": 11}
+    r = client.get("/download/Trailmark.exe")
+    assert r.status_code == 200 and r.content == b"MZ fake exe"
+
+
+def test_downloads_without_extension(client, app_env, monkeypatch, tmp_path):
+    monkeypatch.setattr(app_env[0], "EXTENSION_DIRS", [tmp_path / "nope"])
+    assert client.get("/api/downloads", headers=H).json()["extension"] is None
+    assert client.get("/download/trailmark-extension.zip").status_code == 404

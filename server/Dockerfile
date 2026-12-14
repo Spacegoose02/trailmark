@@ -5,9 +5,11 @@ WORKDIR /srv
 # Tesseract reads text in screenshots to find private information to blur (emails, numbers, names).
 RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
-COPY requirements.txt .
+# Built from the repository root so the browser extension can be bundled for download.
+COPY server/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app ./app
+COPY server/app ./app
+COPY extension ./extension
 
 RUN useradd --uid 1000 --create-home trailmark && mkdir -p /data && chown trailmark /data
 USER trailmark
