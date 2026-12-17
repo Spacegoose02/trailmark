@@ -45,7 +45,7 @@ prebuilt image `ghcr.io/spacegoose02/trailmark`, which is published from `main`.
 Open `http://<server-ip>:8080/`, paste the setup key to create your admin account, invite your team from **People**
 ([accounts](docs/accounts.md)), then install a recorder and sign in to it. Everyone can get both from
 **Get the recorder** in the app, which also shows the server URL to enter:
-- **Windows:** `Trailmark.exe`, the latest release ([details](docs/windows-app.md)).
+- **Windows:** `TrailmarkSetup.exe`, the latest release. Installs per user with no admin rights ([details](docs/windows-app.md)).
 - **Chrome/Edge:** the extension as a zip to unzip and load unpacked ([details](docs/extension.md)).
 
 Record with **Ctrl+Alt+R** (Windows app) or **Alt+Shift+R** (extension). Stopping opens the guide in the editor.

@@ -2,6 +2,25 @@
 
 What was built, why, and what broke along the way. Newest first.
 
+## 2026-12-17: a real Windows installer
+
+Windows kept deleting `Trailmark.exe`. There are two likely causes. One: the exe was a PyInstaller one-file
+build run from Downloads. It unpacks itself into `%TEMP%\_MEI…` on every start, and Downloads and `%TEMP%` are what
+Storage Sense and cleanup tools empty. Two, the bigger one: an unsigned app that hooks the keyboard and mouse
+globally, takes screenshots and uploads them looks like a keylogger to Defender.
+
+**Installer.** `TrailmarkSetup.exe` (Inno Setup) installs a PyInstaller *folder* build per user into
+`%LOCALAPPDATA%\Programs\Trailmark`, which is where per-user apps like VS Code go, with no admin. It can also
+install for all users into Program Files. It adds a Start menu entry, start at sign-in (on by default), an
+uninstaller in Settings → Apps, and updates in place without signing you out. The exe now has version info, and a
+second copy says "already running" instead of adding a second tray icon. CI installs it silently, checks the files
+and the Run key, then uninstalls it.
+
+**What it can't fix.** A proper install location doesn't stop Defender. That takes a code-signing certificate, a
+false-positive report to Microsoft, or an exclusion pushed by IT. See
+[If Windows deletes Trailmark](windows-app.md#if-windows-deletes-trailmark). The portable `Trailmark.exe` is still
+attached to releases.
+
 ## 2026-12-14: Get the recorder
 
 Installing a recorder meant finding the extension folder in the source or the exe in GitHub Actions. Now the app has

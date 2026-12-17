@@ -5,3 +5,4 @@ windows/build/
 windows/dist/
 *.spec
 .pytest_cache/
+windows/version_info.txt

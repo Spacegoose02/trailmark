@@ -5,7 +5,7 @@
 | [Getting started](getting-started.md) | Your first guide: set up, invite, install the extension, record, tidy up, share |
 | [Server setup](server-setup.md) | Proxmox GPU passthrough, NVIDIA toolkit, Docker Compose on CasaOS, the T1000, settings, HTTPS |
 | [Accounts and libraries](accounts.md) | First admin, inviting people, private and shared libraries, teams, devices |
-| [Windows app](windows-app.md) | Installing `Trailmark.exe`, signing in, whole screen / one app / region, hotkeys, privacy |
+| [Windows app](windows-app.md) | Installing (`TrailmarkSetup.exe`), signing in, if Windows deletes it, whole screen / one app / region, hotkeys, privacy |
 | [Browser extension](extension.md) | Loading the extension in Chrome/Edge, what gets recorded (iframes, web components, drags, scrolling, shortcuts), blur before capture, Guide me |
 | [Editing and sharing](editing-and-sharing.md) | Search and folders, the editor, find private info, drawing and crop, comments, history, AI polish, translation, share links, embeds, Word/PDF/HTML/Markdown, Pages |
 | [Racky integration](racky.md) | Publishing guides to Racky notes and doc sites, sync, conflicts |
