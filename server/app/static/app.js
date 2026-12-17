@@ -223,11 +223,16 @@ async function showDownloads() {
   const winCard = h('div', { class: 'panel dl' },
     h('div', { class: 'dl-head' }, h('div', {}, h('h2', {}, 'Windows app'),
       h('p', { class: 'muted' }, 'Records clicks and typing in any Windows program: the whole screen, one app window or a region you draw.')),
-      h('a', { class: 'button primary', href: d.windows.url, download: 'Trailmark.exe' }, 'Download Trailmark.exe')),
-    steps('Run Trailmark.exe. Windows SmartScreen warns because the file isn’t code-signed: choose More info, then Run anyway.',
-      ['Enter the server URL above, then sign in as ', h('strong', {}, user), ' with your Trailmark password.'],
+      h('a', { class: 'button primary', href: d.windows.url, download: 'TrailmarkSetup.exe' }, 'Download installer')),
+    steps('Run TrailmarkSetup.exe. It installs just for you, with no admin rights needed, and adds Trailmark to the Start menu. '
+        + 'If Windows SmartScreen warns, choose More info, then Run anyway.',
+      ['Trailmark starts in the taskbar corner. Enter the server URL above, then sign in as ', h('strong', {}, user), ' with your Trailmark password.'],
       'Press Ctrl+Alt+R to start and stop a recording. The guide opens here when you stop.'),
-    h('p', { class: 'muted small' }, d.windows.from_server ? 'Served from this Trailmark server.' : 'The latest release, downloaded from GitHub.'));
+    h('p', { class: 'muted small' },
+      'To update, run the newest installer over the old one; you stay signed in. Uninstall from Windows Settings, Apps. ',
+      'Can\u2019t run installers? Get the ', h('a', { href: d.windows.portable_url, download: 'Trailmark.exe' }, 'portable Trailmark.exe'),
+      ' instead and keep it somewhere permanent, not in Downloads. ',
+      d.windows.from_server ? 'Served from this Trailmark server.' : 'Downloads come from the latest Trailmark release on GitHub.'));
 
   const extCard = h('div', { class: 'panel dl' },
     h('div', { class: 'dl-head' }, h('div', {}, h('h2', {}, 'Browser extension'),

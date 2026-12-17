@@ -673,5 +673,20 @@ class TrayApp:
         self.icon.run()
 
 
+def already_running() -> bool:
+    """True if another Trailmark is in the tray (Start at sign-in plus a Start menu click would make two)."""
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        # Kept for the life of the process; Windows frees it when Trailmark exits.
+        globals()["_instance_mutex"] = k32.CreateMutexW(None, False, "Local\\TrailmarkRecorder")
+        return ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
+    except Exception:
+        return False
+
+
 if __name__ == "__main__":
+    if already_running():
+        ctypes.windll.user32.MessageBoxW(None, "Trailmark is already running. Look for its icon in the taskbar "
+                                         "corner (click ^ if it's hidden).", APP, 0x40)
+        sys.exit(0)
     TrayApp().run()

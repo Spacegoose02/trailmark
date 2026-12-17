@@ -12,7 +12,7 @@ import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -1105,42 +1105,50 @@ def export_md(share_id: str):
 # The extension folder is copied into the server image (/srv/extension); in a checkout it sits next to server/.
 EXTENSION_DIRS = [Path(os.environ["TRAILMARK_EXTENSION_DIR"])] if os.environ.get("TRAILMARK_EXTENSION_DIR") else [
     Path(__file__).resolve().parents[1] / "extension", Path(__file__).resolve().parents[2] / "extension"]
-# Trailmark.exe is built on GitHub's Windows runners and attached to every release. Put a copy in
-# <data>/downloads/Trailmark.exe to serve it from this server instead (no internet needed), or point
-# TRAILMARK_WINDOWS_URL somewhere else.
-WINDOWS_URL = os.environ.get("TRAILMARK_WINDOWS_URL", "").strip() or \
-    "https://github.com/Spacegoose02/trailmark/releases/latest/download/Trailmark.exe"
+# The Windows app is built on GitHub's Windows runners and attached to every release: TrailmarkSetup.exe (installs
+# to %LOCALAPPDATA%\Programs, Start menu, uninstall) and Trailmark.exe (one portable file). Put either in
+# <data>/downloads/ to serve it from this server instead (no internet needed). TRAILMARK_WINDOWS_URL points the
+# installer link somewhere else.
+RELEASES = "https://github.com/Spacegoose02/trailmark/releases/latest/download"
+WINDOWS_URLS = {
+    "TrailmarkSetup.exe": os.environ.get("TRAILMARK_WINDOWS_URL", "").strip() or f"{RELEASES}/TrailmarkSetup.exe",
+    "Trailmark.exe": f"{RELEASES}/Trailmark.exe",
+}
 
 
 def _extension_dir() -> Path | None:
     return next((d for d in EXTENSION_DIRS if (d / "manifest.json").is_file()), None)
 
 
-def _windows_file() -> Path:
-    return db.DATA_DIR / "downloads" / "Trailmark.exe"
+def _local_download(name: str) -> Path | None:
+    f = db.DATA_DIR / "downloads" / name
+    return f if f.is_file() else None
 
 
 @app.get("/api/downloads")
 def downloads(me: dict = Depends(auth)):
     """Where to get the recorders, for the "Get the recorder" page."""
     ext = _extension_dir()
-    win = _windows_file()
+    setup, portable = _local_download("TrailmarkSetup.exe"), _local_download("Trailmark.exe")
     return {
         "server_url": PUBLIC_URL,
-        "windows": {"url": "/download/Trailmark.exe", "from_server": win.is_file(),
-                    "size": win.stat().st_size if win.is_file() else None},
+        "windows": {"url": "/download/TrailmarkSetup.exe", "from_server": bool(setup),
+                    "size": setup.stat().st_size if setup else None,
+                    "portable_url": "/download/Trailmark.exe", "portable_from_server": bool(portable)},
         "extension": {"url": "/download/trailmark-extension.zip",
                       "version": json.loads((ext / "manifest.json").read_text()).get("version")} if ext else None,
     }
 
 
 # Plain links (no sign-in): a browser download can't send the bearer token, and both recorders are open source.
+@app.get("/download/TrailmarkSetup.exe")
 @app.get("/download/Trailmark.exe")
-def download_windows():
-    f = _windows_file()
-    if f.is_file():
-        return FileResponse(f, media_type="application/vnd.microsoft.portable-executable", filename="Trailmark.exe")
-    return RedirectResponse(WINDOWS_URL)
+def download_windows(request: Request):
+    name = request.url.path.rsplit("/", 1)[1]
+    f = _local_download(name)
+    if f:
+        return FileResponse(f, media_type="application/vnd.microsoft.portable-executable", filename=name)
+    return RedirectResponse(WINDOWS_URLS[name])
 
 
 @app.get("/download/trailmark-extension.zip")

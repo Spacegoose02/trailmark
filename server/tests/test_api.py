@@ -407,16 +407,18 @@ def test_downloads(client, app_env, tmp_path):
     assert "trailmark-extension/manifest.json" in names and "trailmark-extension/icons/icon128.png" in names
     assert all(n.startswith("trailmark-extension/") for n in names)
 
-    # Windows app: the latest GitHub release, unless the server has its own copy.
-    assert d["windows"]["from_server"] is False
-    r = client.get(d["windows"]["url"], follow_redirects=False)
-    assert r.status_code == 307 and r.headers["location"].endswith("/releases/latest/download/Trailmark.exe")
+    # Windows app: the installer and the portable exe from the latest GitHub release, unless the server has a copy.
+    assert d["windows"]["url"] == "/download/TrailmarkSetup.exe" and d["windows"]["from_server"] is False
+    for name in ("TrailmarkSetup.exe", "Trailmark.exe"):
+        r = client.get(f"/download/{name}", follow_redirects=False)
+        assert r.status_code == 307 and r.headers["location"].endswith(f"/releases/latest/download/{name}")
     (tmp_path / "downloads").mkdir()
-    (tmp_path / "downloads" / "Trailmark.exe").write_bytes(b"MZ fake exe")
-    assert client.get("/api/downloads", headers=H).json()["windows"] == {
-        "url": "/download/Trailmark.exe", "from_server": True, "size": 11}
-    r = client.get("/download/Trailmark.exe")
-    assert r.status_code == 200 and r.content == b"MZ fake exe"
+    (tmp_path / "downloads" / "TrailmarkSetup.exe").write_bytes(b"MZ fake setup")
+    w = client.get("/api/downloads", headers=H).json()["windows"]
+    assert w["from_server"] is True and w["size"] == 13 and w["portable_from_server"] is False
+    r = client.get("/download/TrailmarkSetup.exe")
+    assert r.status_code == 200 and r.content == b"MZ fake setup"
+    assert client.get("/download/Trailmark.exe", follow_redirects=False).status_code == 307
 
 
 def test_downloads_without_extension(client, app_env, monkeypatch, tmp_path):

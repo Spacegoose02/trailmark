@@ -64,7 +64,13 @@ server in its settings. For any other address it asks first, so a random website
 
 ## Windows app
 
-**SmartScreen blocks `Trailmark.exe`.** The file isn't code-signed: choose **More info → Run anyway**.
+**SmartScreen blocks `TrailmarkSetup.exe` or `Trailmark.exe`.** The file isn't code-signed: choose **More info → Run
+anyway**.
+
+**Trailmark disappears, or Windows says it found a threat.** Antivirus can mistake an unsigned recorder for a
+keylogger and quarantine it. Check **Windows Security → Protection history**. Install with `TrailmarkSetup.exe`
+rather than running the portable exe from Downloads, and see [If Windows deletes Trailmark](windows-app.md#if-windows-deletes-trailmark)
+for the real fixes (signing, reporting, an exclusion).
 
 **Clicks in one program aren't recorded.** Programs running as administrator can't be read by a recorder that
 isn't. Run Trailmark as administrator to record them. See [Known limits](windows-app.md#known-limits).

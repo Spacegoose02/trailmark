@@ -8,17 +8,60 @@ and uploads each step to your server.
 
 ## Install
 
-1. Download `Trailmark.exe`: in Trailmark, open **Get the recorder** and click **Download Trailmark.exe**. That
-   gets the latest release from GitHub. To serve it from your own server instead (no internet needed), put a copy
-   in the data folder as `downloads/Trailmark.exe` (`/DATA/AppData/trailmark/data/downloads/Trailmark.exe` with
-   the default compose file). It's also on the repo's **Releases** page.
-2. Run it. SmartScreen warns because the file isn't code-signed: **More info → Run anyway**.
-3. The settings window opens the first time: enter the **Server URL** (`http://<server-ip>:8080`), then your
+1. In Trailmark, open **Get the recorder** and click **Download installer** (`TrailmarkSetup.exe`, also on the
+   repo's **Releases** page).
+2. Run it. SmartScreen may warn because the file isn't code-signed: **More info → Run anyway**. It installs just for
+   you into `%LOCALAPPDATA%\Programs\Trailmark`, with no admin rights, adds Trailmark to the Start menu, and by
+   default starts it when you sign in to Windows. Choose **Install for all users** on the first page to put it in
+   `Program Files` instead (needs admin).
+3. Trailmark starts in the taskbar corner. The settings window opens the first time: enter the **Server URL** (`http://<server-ip>:8080`), then your
    Trailmark **username and password** and click **Sign in**. Your password isn't saved: this PC gets its own key,
    which shows as "Windows app: <PC name>" on your account page and can be signed out from there.
    No account yet? Ask a Trailmark admin for an invite link.
 
-A tray icon (dark square, orange dot) appears. Right-click it for the menu.
+A tray icon (dark square, orange dot) appears. Right-click it for the menu. Starting Trailmark again while it's
+running just says so, so the Start menu and sign-in start never give you two.
+
+**Updating:** run the newer installer; it closes Trailmark, replaces it and keeps your sign-in and settings
+(`%APPDATA%\Trailmark`). **Uninstalling:** Windows **Settings → Apps → Trailmark**. Your settings folder is left
+in place.
+
+**Portable:** `Trailmark.exe` is the same app as one file, for PCs where you can't run installers. Keep it
+somewhere permanent (not Downloads, which cleanup tools empty), and note it unpacks itself to `%TEMP%` each time it
+starts.
+
+**Serving the downloads yourself:** put `TrailmarkSetup.exe` and/or `Trailmark.exe` in the server's data folder
+under `downloads/` (`/DATA/AppData/trailmark/data/downloads/` with the default compose file) and **Get the
+recorder** serves them from there, with no internet needed. Otherwise it links to the latest GitHub release.
+
+### If Windows deletes Trailmark
+
+Trailmark watches the keyboard and mouse everywhere, takes screenshots and sends them to a server. That is exactly
+what spyware does, so Microsoft Defender and other antivirus can flag an unsigned build that nobody else has run
+yet and quarantine it, often as `Trojan:Win32/Wacatac` or a "keylogger". Installing to a proper folder makes the app
+easier to find and update but does **not** stop this on its own.
+
+To check, open **Windows Security → Virus & threat protection → Protection history**, or in PowerShell:
+
+```powershell
+Get-MpThreatDetection | Where-Object { $_.Resources -match 'Trailmark' } | Format-List InitialDetectionTime, ThreatID, Resources, ActionSuccess
+```
+
+Fixes, best first:
+
+1. **Sign the builds.** A code-signing certificate gives the exe a publisher name and lets it build reputation, which
+   is what stops both SmartScreen and most of these detections. Options: Microsoft's
+   [Artifact Signing](https://azure.microsoft.com/en-us/products/artifact-signing) (formerly Trusted Signing, a
+   monthly Azure subscription with identity checks) or [SignPath Foundation](https://signpath.org/) (free for open
+   source projects). Either plugs into the *Build Windows recorder* workflow.
+2. **Report the false positive** to Microsoft at <https://www.microsoft.com/wdsi/filesubmission> (choose "Incorrectly
+   detected as malware"). It's free, and a cleared file usually stays cleared, but each new build may need it again.
+3. **Allow it on your PCs.** In a managed fleet, add a Defender exclusion for `%LOCALAPPDATA%\Programs\Trailmark`
+   (or `C:\Program Files\Trailmark`) through Intune or Group Policy. On one PC: **Protection history → the item →
+   Actions → Allow** (needs admin).
+
+The installer build already avoids two smaller triggers: it doesn't unpack itself to `%TEMP%` on every start, and the
+exe carries a product name and version.
 
 ## Record
 
