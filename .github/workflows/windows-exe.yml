@@ -55,6 +55,7 @@ jobs:
         run: |
           pip install pytest==8.*
           pytest -q tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }  # or the next command would hide a failed test
           python -c "import winapi, trailmark_recorder as t; ws = winapi.app_windows(t.process_name); print(len(ws), 'windows'); [print(w['title'], winapi.window_rect(w['hwnd'])) for w in ws[:5]]"
       - name: Text recognition works in both built apps
         working-directory: windows

@@ -3,6 +3,8 @@
 It runs on this PC and nothing is sent anywhere. It needs the text recognition part of at least one of the person's
 Windows languages, which Windows installs along with the language.
 """
+from concurrent.futures import ThreadPoolExecutor
+
 from PIL import Image
 
 try:
@@ -13,6 +15,8 @@ except Exception:  # not Windows, or a Windows without it
 
 HELP = ("Not available on this PC: Windows has no text recognition for your language.\n"
         "Add it in Windows Settings > Time & language > Language & region.")
+# Windows refuses to wait for a result on a thread that shows windows or uses UI Automation, so reading has its own.
+_reader = ThreadPoolExecutor(1, thread_name_prefix="screen-text")
 OVERLAP = 120  # pixels shared by neighbouring tiles, so a line on the seam is read whole in one of them
 
 
@@ -47,7 +51,12 @@ def tiles(width: int, height: int, limit: int) -> list[tuple[int, int, int, int]
 
 
 def read(img: Image.Image) -> list[list[dict]]:
-    """Lines of words with pixel boxes: [[{text, x, y, w, h}, ...], ...]. Raises if the picture can't be read."""
+    """Lines of words with pixel boxes: [[{text, x, y, w, h}, ...], ...]. Raises if the picture can't be read.
+    Can be called from any thread."""
+    return _reader.submit(_read, img).result()
+
+
+def _read(img: Image.Image) -> list[list[dict]]:
     engine = _engine()
     if engine is None:
         raise RuntimeError("Windows text recognition isn't available")
