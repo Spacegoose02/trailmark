@@ -115,10 +115,15 @@ text recognition built into Windows and blurs, before anything is uploaded:
 - with **Include what I type** off, the field you just typed in, and what you typed wherever it shows up later in the
   recording.
 
-If you type something of that kind, such as a card number, the step says "Fill in **Card number**" without the value.
+If you type something of that kind, such as a card number, the field is blurred and the step says "Fill in **Card number**" without the value.
 
 This all happens on your PC, and the unblurred picture is never saved or sent. If a picture can't be checked, the step
-is sent without it and the stop notification says so. Text recognition misses things, so still look over the guide.
+is sent without it and the stop notification says so.
+
+**Look over the pictures before you share.** Text recognition misses things. One known gap: Windows doesn't read a
+line with several 1s in a row, such as the test card `4111 1111 1111 1111`, so a number like that already on the
+screen is not blurred. If you type it, the field is blurred anyway. **Find private info** in the editor uses a
+different reader and is a good second check.
 
 It needs Windows text recognition for at least one installed language. If there is none, Settings says so, and the
 message at the start of each recording says that nothing will be blurred. Add it in Windows **Settings → Time & language → Language &

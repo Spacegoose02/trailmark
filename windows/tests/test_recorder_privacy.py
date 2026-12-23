@@ -67,7 +67,8 @@ def test_private_value_stays_out_of_the_text(rec):
     rec.start("T")
     type_text(rec, "4111 1111 1111 1111")
     rec.stop()
-    assert "value" not in rec.server.sent[0][0]
+    ev, img = rec.server.sent[0]
+    assert "value" not in ev and smooth(img, (25, 25, 115, 45))  # the field is hidden even if it can't be read
 
 
 def test_typed_values_are_hidden_everywhere_when_the_setting_is_off(rec, monkeypatch):

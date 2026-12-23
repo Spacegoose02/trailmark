@@ -161,7 +161,7 @@ class Recorder:
         self.mods = set()
         self.failed = 0
         self.unchecked = 0              # pictures left out because they couldn't be checked for private info
-        self.typed = []                 # typed this recording with "Include what I type" off: hidden in pictures
+        self.typed = []                 # private, or typed with "Include what I type" off: hidden in later pictures too
         self.blur = False               # set at the start of each recording
         threading.Thread(target=self._capture_loop, daemon=True).start()
         threading.Thread(target=self._picture_loop, daemon=True).start()
@@ -399,12 +399,14 @@ class Recorder:
         if t.get("terminal") is not None and not self._shown_in_terminal(t["terminal"], value):
             pass  # maybe a password
         elif t["target"].get("field_type") != "password":
-            if not self.cfg.get("record_typed_values", True):
+            private = self.cfg.get("blur_before_capture", True) and private_text.is_private(value, self._words())
+            if private or not self.cfg.get("record_typed_values", True):
+                # Out of the text, and hidden in this picture by the field's place, however well it can be read.
                 if len(value.strip()) >= 3:  # shorter ones would blur half the screen
                     self.typed.append(value.strip())
                 hide = [t["target"].get("rect")]
-            elif not (self.cfg.get("blur_before_capture", True) and private_text.is_private(value, self._words())):
-                ev["value"] = value  # a card number or email blurred in the picture stays out of the text too
+            else:
+                ev["value"] = value
         self._queue(ev, img, hide)
 
     def _queue(self, ev, img, hide=()):

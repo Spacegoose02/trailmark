@@ -39,7 +39,8 @@ can't read private guides, and handover to yourself would have been a way around
 **Windows blur.** The extension can cover text before the picture is taken because it knows the page. In other
 programs, asking UI Automation for every control is slow and many apps answer badly, so the app reads the picture
 itself with Windows' own OCR (`Windows.Media.Ocr`), in memory on a separate thread, and blurs before uploading.
-The build checks that the OCR parts made it into both exes with `Trailmark.exe --check-text-recognition`.
+The build reads sample pictures on a real Windows machine. That showed that Windows drops any line with several 1s in
+a row, so a private value you type also blurs its field by position. The build also checks that the OCR parts made it into both exes with `Trailmark.exe --check-text-recognition`.
 
 ## 2026-12-23: AI assistants
 

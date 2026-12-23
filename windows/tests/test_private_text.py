@@ -73,7 +73,9 @@ def test_words_that_look_like_digits_are_left_alone(text):
     assert pt.find([line(text)]) == []
 
 
-SECRETS = ["jane.doe@example.com", "4111 1111 1111 1111", "5500 0000 0000 0004", "4242 4242 4242 4242",
+# Not here: "4111 1111 1111 1111". Windows returns nothing at all for a line with several 1s in a row, at any size
+# or contrast, so only the field it is typed into can be hidden (test_recorder_privacy.py). See docs/windows-app.md.
+SECRETS = ["jane.doe@example.com", "4539 1488 0343 6467", "5500 0000 0000 0004", "4242 4242 4242 4242",
            "+1 555 010 1234", "123-45-6789", "192.168.10.24", "00482913"]
 
 
