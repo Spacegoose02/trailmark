@@ -16,6 +16,9 @@ PATTERNS = [
     re.compile(r"(?<![\w.])\d{6,}(?![\w.])"),                          # long number
 ]
 PAD = 3
+# Text recognition mixes up some letters and digits, and splits or joins groups of digits.
+LOOKALIKES = str.maketrans("OoQDIl|i!][ZzSsBG", "00001111111225586")
+LOOSE_CARD = re.compile(r"(?<![\d.,])\d(?:[ .-]{0,2}\d){12,18}(?![\d.,]\d|\d)")
 
 
 def split_words(setting: str) -> list[str]:
@@ -23,8 +26,27 @@ def split_words(setting: str) -> list[str]:
     return [w.strip() for w in re.split(r"[,\n]", setting or "") if len(w.strip()) > 1]
 
 
+def _luhn(digits: str) -> bool:
+    """The check digit rule every payment card number follows."""
+    total = sum(d if i % 2 == 0 else (d * 2 - 9 if d > 4 else d * 2) for i, d in enumerate(map(int, reversed(digits))))
+    return total % 10 == 0
+
+
+def _as_digits(text: str) -> str:
+    """The same text with lookalike letters as digits, in words made only of digits and lookalikes."""
+    fix = lambda m: d if re.fullmatch(r"[\d().+-]+", d := m[0].translate(LOOKALIKES)) else m[0]  # noqa: E731
+    return re.sub(r"\S+", fix, text)
+
+
 def _spans(text: str, words) -> list[tuple[int, int]]:
     out = [m.span() for rx in PATTERNS for m in rx.finditer(text)]
+    digits = _as_digits(text)
+    out += [m.span() for m in LOOSE_CARD.finditer(digits) if _luhn(re.sub(r"\D", "", m[0]))]
+    if digits != text:
+        for m in (m for rx in PATTERNS for m in rx.finditer(digits)):
+            real = sum(c.isdigit() for c in text[m.start():m.end()])
+            if real * 2 >= sum(c.isdigit() for c in m[0]):  # mostly digits before, so not an ordinary word
+                out.append(m.span())
     for w in words:
         if len(w) > 1:
             out += [m.span() for m in re.finditer(re.escape(w), text, re.IGNORECASE)]

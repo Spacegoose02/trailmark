@@ -59,19 +59,47 @@ def test_tiles_cover_everything_and_overlap():
     assert all(b[0] <= a[2] - screen_text.OVERLAP for a, b in zip(t, t[1:]))
 
 
+@pytest.mark.parametrize("read", ["4111 llll 1111 1111", "4111 1 1 1 1 1111 1111", "4111111111111111",
+                                  "41111111 11111111", "4111-1111-1111-1111", "4111 1111 IIII 1111", "123-4S-6789"])
+def test_misread_numbers_are_still_found(read):
+    boxes = pt.find([line(f"Card {read} ok")])
+    words = line(f"Card {read} ok")[1:-1]
+    assert min(b[0] for b in boxes) < words[0]["x"]
+    assert max(b[0] + b[2] for b in boxes) > words[-1]["x"] + words[-1]["w"]
+
+
+@pytest.mark.parametrize("text", ["Bill Sold 2026", "Is it so", "1 2 3 4 5 6 7 8 9 10 11 12 13", "SLOB ZOO"])
+def test_words_that_look_like_digits_are_left_alone(text):
+    assert pt.find([line(text)]) == []
+
+
+SECRETS = ["jane.doe@example.com", "4111 1111 1111 1111", "5500 0000 0000 0004", "4242 4242 4242 4242",
+           "+1 555 010 1234", "123-45-6789", "192.168.10.24", "00482913"]
+
+
 @pytest.mark.skipif(not screen_text.available(), reason="needs Windows text recognition")
-def test_windows_reads_and_blurs_a_real_picture():
-    img = Image.new("RGB", (1000, 300), "white")
+@pytest.mark.parametrize("size,ink,paper", [(16, "black", "white"), (20, "black", "white"), (16, "white", "#202020")])
+def test_windows_reads_and_blurs_a_real_picture(size, ink, paper):
+    img = Image.new("RGB", (1000, 60 * len(SECRETS) + 60), paper)
     d = ImageDraw.Draw(img)
-    font = ImageFont.truetype("segoeui.ttf", 18)
-    d.text((40, 40), "Account settings", font=font, fill="black")
-    d.text((40, 120), "jane.doe@example.com", font=font, fill="black")
-    d.text((40, 200), "Card 4111 1111 1111 1111", font=font, fill="black")
-    boxes = pt.find(screen_text.read(img))
-    covers = lambda px, py: any(x <= px <= x + w and y <= py <= y + h for x, y, w, h in boxes)  # noqa: E731
-    assert covers(100, 132) and covers(150, 212) and not covers(80, 52)
-    after = " ".join(w["text"] for ln in screen_text.read(pt.blur(img, boxes)) for w in ln)
-    assert "Account" in after and "example" not in after and "4111" not in after
+    font = ImageFont.truetype("segoeui.ttf", size)
+    d.text((40, 20), "Account settings", font=font, fill=ink)
+    where = {}
+    for i, secret in enumerate(SECRETS):
+        at = (40 + d.textlength("Value: ", font=font), 80 + i * 60)
+        d.text((40, at[1]), "Value: " + secret, font=font, fill=ink)
+        where[secret] = d.textbbox(at, secret, font=font)
+    lines = screen_text.read(img)
+    boxes = pt.find(lines)
+
+    def covered(x0, y0, x1, y1):
+        """Every part along the middle of the text is under some box."""
+        y = (y0 + y1) / 2
+        return all(any(x <= px <= x + w and y_ <= y <= y_ + h for x, y_, w, h in boxes)
+                   for px in range(int(x0) + 3, int(x1) - 3, 4))
+    missed = [s for s, box in where.items() if not covered(*box)]
+    assert not missed, "Windows read: " + repr([" ".join(w["text"] for w in ln) for ln in lines])
+    assert not any(y < 50 for _, y, _, _ in boxes)  # the heading stays readable
 
 
 @pytest.mark.skipif(not screen_text.available(), reason="needs Windows text recognition")
