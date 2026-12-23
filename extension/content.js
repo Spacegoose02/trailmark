@@ -123,13 +123,23 @@
 
   // ---------- Typing: buffered per field and sent when you leave it, press Enter, or click elsewhere ----------
   let pending = null;
+  const secret = new WeakSet(); // fields that were a password box while typing, even if "show password" is on now
+  let ownSelectors = []; // "Also blur page elements matching", from the settings
+  const readSelectors = () => chrome.storage.sync.get('blur_selectors').then((s) => { ownSelectors = globalThis.__tmPrivate.lines(s.blur_selectors); }).catch(() => {});
+  readSelectors(); chrome.storage.onChanged.addListener((ch) => { if (ch.blur_selectors) readSelectors(); });
+  // 'secret': never written down. 'blurred': left out while blurring is on, as in the screenshot.
+  function privacyOf(el) {
+    if (secret.has(el) || el.type === 'password' || el.matches(SECRET_FIELDS)) return 'secret';
+    return [ALWAYS, ...ownSelectors].some((sel) => { try { return !!el.closest(sel); } catch { return false; } }) ? 'blurred' : undefined;
+  }
   function flush(pressedEnter = false) {
     if (!pending) return;
     const el = pending; pending = null;
     const target = targetInfo(el);
     const ev = { kind: 'type', target, pressed_enter: pressedEnter,
       click_x: target.rect.x + target.rect.w / 2, click_y: target.rect.y + target.rect.h / 2 };
-    if (el.type !== 'password') ev.value = el.isContentEditable ? clean(el.innerText) : el.value;
+    ev.private = privacyOf(el);
+    if (ev.private !== 'secret') ev.value = el.isContentEditable ? clean(el.innerText) : el.value;
     send(ev);
   }
 
@@ -177,7 +187,7 @@
 
   document.addEventListener('input', (e) => {
     const el = deepTarget(e);
-    if (recording && e.isTrusted && isField(el) && el.tagName !== 'SELECT') pending = el;
+    if (recording && e.isTrusted && isField(el) && el.tagName !== 'SELECT') { pending = el; if (el.type === 'password') secret.add(el); }
   }, true);
 
   // "change" doesn't cross shadow roots, so it is also attached to each open root as the person reaches it.
@@ -187,7 +197,7 @@
     if (e.__tmSeen) return; e.__tmSeen = true;
     if (el.tagName === 'SELECT') {
       const r = el.getBoundingClientRect();
-      send({ kind: 'select', target: targetInfo(el), value: clean(el.selectedOptions[0]?.text || el.value),
+      send({ kind: 'select', private: privacyOf(el), target: targetInfo(el), value: clean(el.selectedOptions[0]?.text || el.value),
         click_x: r.left + r.width / 2, click_y: r.top + r.height / 2 });
     } else if (el.type === 'range') {
       const r = el.getBoundingClientRect();
@@ -312,28 +322,12 @@
   // ---------- Blur before the screenshot ----------
   // Just before each screenshot the background worker calls __tmMask in every frame: boxes that blur private
   // text are laid over the page (in the browser's top layer, above dialogs), and taken away right after.
-  const PATTERNS = [
-    /[\w.+-]+@[\w-]+(\.[\w-]+)+/g,                                  // email
-    /\b\d{1,3}(\.\d{1,3}){3}\b/g,                                    // IP address
-    /\b\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{1,4}\b/g,                       // card or account number
-    /\b\d{3}-\d{2}-\d{4}\b/g,                                        // ID number
-    /(?<![\w.])\+?\(?\d{1,4}\)?[ .-]?\(?\d{2,4}\)?[ .-]\d{3,4}[ .-]?\d{3,4}(?![\w.])/g, // phone
-    /(?<![\w.,])\d{6,}(?![\w.,])/g,                                  // long number
-  ];
-  const ALWAYS = '[data-private],[data-sensitive],.private,.sensitive,input[autocomplete^="cc-"],input[autocomplete="one-time-code"]';
-  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const { ALWAYS, SECRET_FIELDS, rules, textMatches } = globalThis.__tmPrivate; // private.js
   let overlay = null;
 
-  function textMatches(text, res) {
-    const out = [];
-    for (const re of res) { re.lastIndex = 0; for (let m; (m = re.exec(text));) { if (!m[0]) { re.lastIndex++; continue; } out.push([m.index, m.index + m[0].length]); } }
-    return out;
-  }
   function collect(opts) {
     // onlyTyped: blurring is off, but "Include what I type" is too, so only filled-in fields are hidden.
-    const res = opts.onlyTyped ? [] : [...PATTERNS];
-    const words = (opts.words || []).filter((w) => w.length > 1);
-    if (words.length) res.push(new RegExp(words.map(esc).join('|'), 'gi'));
+    const res = opts.onlyTyped ? [] : rules(opts.words);
     const vw = window.innerWidth, vh = window.innerHeight;
     const boxes = [];
     const add = (r, pad = 2) => { if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw) boxes.push({ x: r.left - pad, y: r.top - pad, w: r.width + 2 * pad, h: r.height + 2 * pad }); };

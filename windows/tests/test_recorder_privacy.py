@@ -100,3 +100,39 @@ def test_setting_off_sends_the_picture_as_it_is(rec, monkeypatch):
     rec.stop()
     ev, img = rec.server.sent[0]
     assert ev["value"].startswith("4111") and not smooth(img, (205, 104, 285, 112)) and not find.called
+
+
+def in_terminal(rec, monkeypatch, screen, typed):
+    """Type into a console window whose visible text is `screen` (None: it can't be read)."""
+    c = mock.MagicMock(ProcessId=-1, ClassName="")
+    c.GetTopLevelControl.return_value.ClassName = "ConsoleWindowClass"
+    c.GetPattern.return_value = screen and mock.MagicMock(
+        **{"GetVisibleRanges.return_value": [mock.MagicMock(**{"GetText.return_value": screen})]})
+    monkeypatch.setattr(t.uia, "GetFocusedControl", lambda: c)
+    monkeypatch.setattr(rec, "_describe_control", lambda c, a: (dict(FIELD), "Console", "cmd"))
+    monkeypatch.setattr(t.keyboard, "Key", mock.MagicMock())
+    rec.start("T")
+    for ch in typed:
+        rec._handle_key(mock.Mock(char=ch), frozenset())
+    rec._flush_typing(pressed_enter=True)
+    rec.stop()
+    return rec.server.sent[0][0]
+
+
+@pytest.mark.parametrize("screen,kept", [("C:\\>ipconfig\nWindows IP", True), ("[sudo] password for sam:", False), (None, False)])
+def test_terminal_text_counts_only_when_it_is_on_screen(rec, monkeypatch, screen, kept):
+    assert ("value" in in_terminal(rec, monkeypatch, screen, "ipconfig")) is kept
+
+
+def test_altgr_characters_are_part_of_the_text(rec, monkeypatch):
+    c = mock.MagicMock(ProcessId=-1, ClassName="")
+    c.GetTopLevelControl.return_value.ClassName = "Notepad"
+    monkeypatch.setattr(t.uia, "GetFocusedControl", lambda: c)
+    monkeypatch.setattr(rec, "_describe_control", lambda c, a: (dict(FIELD), "Notes", "notepad"))
+    monkeypatch.setattr(t.keyboard, "Key", mock.MagicMock())
+    rec.start("T")
+    rec._handle_key(mock.Mock(char="5"), frozenset())
+    rec._handle_key(mock.Mock(char="€"), frozenset({"ctrl", "alt", "altgr"}))
+    rec._flush_typing()
+    rec.stop()
+    assert [ev.get("value") for ev, _ in rec.server.sent] == ["5€"]

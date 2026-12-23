@@ -55,7 +55,7 @@ People sign in once per place they record from:
 
 The password is never stored by the Windows app or the extension. Each sign-in creates a separate device key, listed
 on your account page (click your name, top right). Lost a laptop? **Sign out** that device there. The page also has
-**Change password**.
+**Change password**, which signs out all your other devices. API keys keep working until you revoke them.
 
 ![Account page](images/account.png)
 

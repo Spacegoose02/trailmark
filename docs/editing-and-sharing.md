@@ -73,8 +73,8 @@ or a drawing never uncovers it.
 
 ![Arrow, text label and crop](images/editor-draw-comment.png)
 
-Blurring changes the picture only. If the step text quotes what was typed (`` Type `...` into ``), edit the text
-too, or turn off "Include what I type" in the recorder settings.
+Blur you add here changes the picture only. If the step text quotes something private, edit the text too. The
+recorders already leave out values they blur themselves.
 
 ## Add your own steps and pictures
 
@@ -92,7 +92,9 @@ is. Progress shows next to the button:
 
 ![AI polish running](images/editor-ai-polishing.png)
 
-When it finishes, an **Undo** button puts everything back as it was. The badge in the header shows which model the
+Tips you wrote stay as they are, and so does anything you or a colleague edit while it runs.
+
+When it finishes, or stops part of the way, an **Undo** button puts everything back as it was. The badge in the header shows which model the
 server uses. (These docs show the button and progress only; the wording depends on your model, so try it on your own
 recordings.)
 
@@ -111,7 +113,8 @@ A question on one step, and the author's answer:
 
 **🕘 History** lists earlier versions: Trailmark saves a copy before edits (at most every 10 minutes) and always
 before AI polish, deleting a step, replacing a picture or restoring. **Restore** brings back the text, order, tips,
-blur, drawings and crops, and deleted steps with their screenshots. Restoring saves the current version first, so it
+blur, drawings and crops, deleted steps with their screenshots, and pictures that were replaced. Blur added to a
+picture since then stays on, so an old version never uncovers something; **Remove blur** takes it off. Restoring saves the current version first, so it
 can be undone too. **Delete** on a step also offers **Undo** straight away.
 
 ![History](images/editor-history.png)

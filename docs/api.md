@@ -37,7 +37,7 @@ Up to 200 steps. `image` is optional. If any part is wrong, nothing is created a
 | POST | `/api/auth/logout` | Revokes the token used for the call |
 | GET / POST | `/api/auth/invite/{code}` | Public. Who the invite is for / `{ password, device? }` sets the password and signs in |
 | GET | `/api/me` | You, plus your signed-in `devices` |
-| PUT | `/api/me/password` | `{ current, password }` |
+| PUT | `/api/me/password` | `{ current, password }` → `{ ok, signed_out }`. Signs out your other devices |
 | DELETE | `/api/me/devices/{id}` | Sign out one device |
 | GET / POST | `/api/keys` | Your API keys / `{ name, access: read\|draft\|write, expires_in_days? }` → the key, shown once. Not callable with an API key |
 | DELETE | `/api/keys/{id}` | Revoke an API key |
@@ -104,7 +104,7 @@ These answer 404 when the link is off, replaced, or the guide is in the trash.
 | Path | |
 |---|---|
 | `/g/{share_id}` | Guide page (`?print=1` opens the print dialog, `?embed=1` is the compact view for iframes) |
-| `/g/{share_id}/guide.json` | The guide as data, for Guide me |
+| `/g/{share_id}/guide.json` | The guide as data, for Guide me. Page addresses come without sign-in details, tokens and emails, and a button's recorded name is left out once the step's text no longer shows it |
 | `/g/{share_id}/guide.md` | The guide as plain Markdown, with links to the screenshots |
 | `/g/{share_id}/export.docx` | Word document |
 | `/p/{share_id}` | A Page (`?print=1` opens the print dialog) |

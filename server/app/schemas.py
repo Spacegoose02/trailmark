@@ -33,6 +33,10 @@ class Ok(BaseModel):
     ok: bool
 
 
+class PasswordChanged(Ok):
+    signed_out: int = Field(description="How many other devices were signed out")
+
+
 # ---------- Accounts ----------
 
 class User(BaseModel):
@@ -122,6 +126,7 @@ class Step(BaseModel):
     page_title: str
     has_shot: bool
     created_at: float
+    shot_id: str = Field(description="Changes when the picture is replaced")
     redactions: list[Box]
     annotations: list[dict]
     crop: Box | None

@@ -84,6 +84,7 @@ Rules:
 - Describe only the action in the draft. Do not invent extra actions.
 - If a screenshot is attached, you may use it to say where the element is (e.g. "in the top-right menu").
 - "tip" is optional: one short sentence of genuinely useful context, otherwise "".
+- If a TIP is given, a person wrote it and it is kept as it is: reply with "" for "tip" and don't repeat it in "text".
 Reply with JSON only: {"text": "...", "tip": "..."}"""
 
 GUIDE_SYSTEM = """You title and summarise internal how-to guides for new team members.
@@ -97,10 +98,10 @@ async def polish_step(step: dict, prev_text: str, next_text: str, image: bytes |
     user = (f"Page: {step.get('page_title') or ''} ({step.get('url') or ''})\n"
             f"Element: tag={t.get('tag', '')} role={t.get('role', '')} label={t.get('label', '')!r}\n"
             f"Previous step: {prev_text or '(none)'}\nNext step: {next_text or '(none)'}\n"
-            f"DRAFT: {step['text']}")
+            f"DRAFT: {step['text']}" + (f"\nTIP: {step['tip']}" if step.get("tip") else ""))
     out = parse_json(await chat(STEP_SYSTEM, user, [image] if image else None))
     text = str(out.get("text") or "").strip() or step["text"]
-    return {"text": text, "tip": str(out.get("tip") or "").strip()}
+    return {"text": text, "tip": step.get("tip") or str(out.get("tip") or "").strip()}
 
 
 async def title_guide(steps: list[dict]) -> dict:

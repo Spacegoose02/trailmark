@@ -2,6 +2,25 @@
 
 What was built, why, and what broke along the way. Newest first.
 
+## 2026-12-23: private values and lost edits
+
+A review of the whole app found these, each reproduced first and now covered by tests.
+
+**Private values.** The extension blurred a card number in the picture and then quoted it in the step. `private.js`
+now holds one definition of private for both, and the server refuses to quote card numbers from any recorder.
+`guide.json` is public, so `sharing.py` strips secrets from its addresses and drops button names the author has removed.
+Secrets inside an address's path can't be told from ordinary ids, so those stay.
+
+**Restoring** keeps blur added since the version was saved, per picture. Replaced pictures are kept in `shots/trash/`
+under a `shot_id`, so they come back too. Pictures replaced before this change are gone.
+
+**Saving.** Each field had its own timer and the last call won, so a summary typed just before a title was dropped, and
+failures were silent. Edits now add up in one queue that retries, survives signing in again, and is sent before anything
+else the editor does. **AI polish** compares before it writes, so it never overwrites an edit or a tip.
+
+**Windows app.** AltGr reaches programs as Ctrl+Alt, so @ and € were recorded as shortcuts. Terminals never report
+password prompts, so typed text there has to be visible on the screen. Neither has been tried on a real PC yet.
+
 ## 2026-12-23: link controls, trash, handover, reminders, and blur in the Windows app
 
 **Share links** can be turned off (`link_on`) or replaced (a new `share_id`). The editor used to load its pictures and

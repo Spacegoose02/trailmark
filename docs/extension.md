@@ -81,6 +81,10 @@ is taken, the extension covers these on the page, so they never leave your brows
 - the words and names you list in the settings (customer names, a project code name);
 - page elements matching CSS selectors you list (for example `.customer-name`).
 
+What is covered in the picture is left out of the step too: the text says "Fill in **Email**" instead of quoting the
+address, and private parts of button names and page titles become "…". Passwords, card numbers and one-time codes are
+never written down, even with this setting off.
+
 With **Include what I type** off, every filled-in field is blurred too.
 
 Here the requester's name (listed in the settings), email, phone number and IP address were covered before the

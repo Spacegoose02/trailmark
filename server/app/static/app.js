@@ -17,15 +17,65 @@ function h(tag, attrs = {}, ...kids) {
 }
 
 async function api(path, opts = {}) {
+  // Whatever happens next (AI polish, deleting, reloading the guide) starts from what is on the screen.
+  if (unsaved.size && !opts.saving && !opts.public) await saveNow();
   const res = await fetch(path, {
     ...opts,
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(opts.headers || {}) },
     body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body,
   });
   if (res.status === 401 && !opts.public) { signedOut('You were signed out. Please sign in again.'); throw new Error('unauthorized'); }
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => ({}))).detail;
+    throw Object.assign(new Error(typeof detail === 'string' ? detail : res.statusText), { status: res.status });
+  }
   return res.json();
 }
+
+// ---------- Saving while you type ----------
+// Edits wait here until the server has them. Changes to different fields of the same thing add up, so none is
+// dropped, and when the server can't be reached they stay here, a bar says so, and saving is tried again.
+const unsaved = new Map(); // address -> { fields, who }
+let saveTimer, saveChain = Promise.resolve();
+
+function saveSoon(path, fields) {
+  unsaved.set(path, { fields: { ...unsaved.get(path)?.fields, ...fields }, who: me?.id });
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 500);
+}
+
+function saveNow() {
+  clearTimeout(saveTimer);
+  return (saveChain = saveChain.then(async () => {
+    if (!me) return; // signed out: they are saved after signing in again
+    let failed = false;
+    for (const [path, item] of [...unsaved]) {
+      if (item.who !== me?.id) { unsaved.delete(path); continue; } // someone else signed in
+      try {
+        await api(path, { method: 'PATCH', body: item.fields, saving: true });
+        const now = unsaved.get(path);
+        if (now === item) unsaved.delete(path);
+        else { // more was typed meanwhile: keep only what changed since
+          now.fields = Object.fromEntries(Object.entries(now.fields).filter(([k, v]) => item.fields[k] !== v));
+        }
+      } catch (e) {
+        if (e.message === 'unauthorized') return;
+        if (e.status >= 400 && e.status < 500 && ![408, 425, 429].includes(e.status)) {
+          unsaved.delete(path); toast(`This change couldn't be saved: ${e.message}`);
+        } else { failed = true; break; }
+      }
+    }
+    $('#unsaved').hidden = !failed;
+    if (failed) { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 5000); }
+  }));
+}
+// What the server sent, with anything typed since then on top.
+const withUnsaved = (path, fresh) => ({ ...fresh, ...unsaved.get(path)?.fields });
+
+document.addEventListener('focusout', () => { if (unsaved.size) saveNow(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && unsaved.size) saveNow(); });
+window.addEventListener('beforeunload', (e) => { if (unsaved.size) { saveNow(); e.preventDefault(); } });
+$('#unsaved button').onclick = () => saveNow();
 
 let toastTimer;
 function toast(msg, action) {
@@ -310,7 +360,8 @@ async function showAccount() {
   const box = errBox();
   const pwForm = h('form', { class: 'panel', onsubmit: async (e) => {
     e.preventDefault(); box.hidden = true;
-    try { await api('/api/me/password', { method: 'PUT', body: { current: cur.value, password: nw.value } }); cur.value = nw.value = ''; toast('Password changed'); }
+    try { const r = await api('/api/me/password', { method: 'PUT', body: { current: cur.value, password: nw.value } }); cur.value = nw.value = ''; renderDevices((await api('/api/me')).devices);
+      toast(r.signed_out ? `Password changed. Signed out ${r.signed_out} other device${r.signed_out === 1 ? '' : 's'}.` : 'Password changed'); }
     catch (x) { showErr(box, x); }
   } }, h('h2', {}, 'Change password'), field('Current password', cur), field('New password', nw, 'At least 10 characters.'), box,
     h('button', { class: 'primary', type: 'submit' }, 'Change password'));
@@ -466,11 +517,11 @@ async function showGuide(id) {
   const openThreads = new Set();
   const drawing = {}; // step id -> current tool, for steps whose drawing tools are open (kept across re-renders)
   const ai = integ.ai;
-  const saveGuide = debounce((fields) => api(`/api/guides/${id}`, { method: 'PATCH', body: fields }));
+  const saveGuide = (fields) => saveSoon(`/api/guides/${id}`, fields);
 
   const title = h('input', { class: 'title-in', value: g.title, oninput: (e) => saveGuide({ title: e.target.value }) });
   const desc = h('textarea', { class: 'desc-in', rows: 1, placeholder: 'Add a short summary: what will the reader accomplish?',
-    oninput: (e) => saveGuide({ title: title.value, description: e.target.value }) });
+    oninput: (e) => saveGuide({ description: e.target.value }) });
   desc.value = g.description;
   const list = h('ol', { class: 'steps' });
 
@@ -479,9 +530,14 @@ async function showGuide(id) {
   const progress = h('div', { class: 'progress', hidden: true }, h('div', { style: 'width:0' }));
 
   async function polish() {
+    const here = () => location.hash.startsWith(`#/guide/${id}`);
+    let job;
+    const undo = { label: 'Undo', run: async () => {
+      await api(`/api/guides/${id}/bulk`, { method: 'PUT', body: job.before }); if (here()) showGuide(id);
+    } };
     polishBtn.disabled = true; polishBtn.textContent = 'Polishing…'; progress.hidden = false;
     try {
-      let job = await api(`/api/guides/${id}/polish`, { method: 'POST' });
+      job = await api(`/api/guides/${id}/polish`, { method: 'POST' });
       while (job.status === 'running' || job.status === 'queued') {
         progress.firstChild.style.width = `${(100 * job.done) / job.total}%`;
         polishBtn.textContent = job.status === 'queued' ? 'Waiting for the AI…'
@@ -490,11 +546,13 @@ async function showGuide(id) {
         job = await api(`/api/jobs/${job.id}`);
       }
       if (job.status === 'error') throw new Error(job.error);
-      await showGuide(id);
-      toast('Steps rewritten by AI.', { label: 'Undo', run: async () => {
-        await api(`/api/guides/${id}/bulk`, { method: 'PUT', body: job.before }); showGuide(id);
-      } });
+      if (here()) await showGuide(id);
+      toast('Steps rewritten by AI.', undo);
     } catch (e) {
+      if (job?.before?.steps.length) { // it stopped part of the way: show what did change
+        if (here()) await showGuide(id);
+        return toast(`AI polish stopped after ${job.before.steps.length} of ${job.total - 1} steps: ${e.message}`, undo);
+      }
       toast(`AI polish failed: ${e.message}`);
       polishBtn.disabled = false; polishBtn.textContent = '✨ Polish with AI'; progress.hidden = true;
     }
@@ -513,7 +571,7 @@ async function showGuide(id) {
       } catch (e) {
         if (/edited in Racky/.test(e.message) && confirm(`${e.message}\n\nOverwrite it with this version? Racky keeps the old one in its history.`)) return publish(true);
         toast(`Racky: ${e.message}`);
-        g = await api(`/api/guides/${id}`);
+        g = { ...await api(`/api/guides/${id}`), steps: g.steps };
       }
       renderRacky();
     };
@@ -576,7 +634,7 @@ async function showGuide(id) {
         h('div', {}, h('strong', {}, fmtWhen(v.created_at)), h('span', { class: 'muted' }, ` · ${v.reason}${v.by ? ' · ' + v.by : ''}`),
           h('div', { class: 'muted small' }, `"${v.title}", ${v.step_count} step${v.step_count === 1 ? '' : 's'}: ${v.steps.slice(0, 3).map((t) => t.replace(/\*\*|`/g, '')).join(' / ')}${v.steps.length > 3 ? ' …' : ''}`)),
         h('button', { onclick: async () => {
-          if (!confirm(`Restore the version from ${fmtWhen(v.created_at)}? The current version is saved in History first.`)) return;
+          if (!confirm(`Restore the version from ${fmtWhen(v.created_at)}? The current version is saved in History first. Blur added since then stays on.`)) return;
           await api(`/api/guides/${id}/versions/${v.id}/restore`, { method: 'POST' }); await showGuide(id); toast('Restored.');
         } }, 'Restore')))) : h('p', {}, 'No earlier versions yet.'));
   }
@@ -623,7 +681,7 @@ async function showGuide(id) {
       }
       if (job.status === 'error') throw new Error(job.error);
       toast(`${language} version ready.`, { label: 'Open it', run: () => { location.hash = `#/guide/${job.guide_id}`; } });
-      if (job.guide_id === id) showGuide(id); else { g = await api(`/api/guides/${id}`); renderLangs(); }
+      if (job.guide_id === id) showGuide(id); else { g = { ...await api(`/api/guides/${id}`), steps: g.steps }; renderLangs(); }
     } catch (e) { toast(`Translation failed: ${e.message}`); }
   }
   const langLine = h('div', { class: 'langline' });
@@ -647,14 +705,14 @@ async function showGuide(id) {
 
   let dragIdx = null;
   function stepCard(s, i) {
-    const save = debounce((fields) => api(`/api/steps/${s.id}`, { method: 'PATCH', body: fields }));
+    const save = (fields) => saveSoon(`/api/steps/${s.id}`, fields);
     const text = h('textarea', { rows: 1, oninput: (e) => { s.text = e.target.value; save({ text: s.text }); } });
     text.value = s.text;
     const tip = h('textarea', { class: 'tip-in', rows: 1, placeholder: 'Tip (optional)', hidden: !s.tip,
       oninput: (e) => { s.tip = e.target.value; save({ tip: s.tip }); } });
     tip.value = s.tip;
     const img = s.image_url ? h('img', { class: 'shot', src: `${s.image_url}&t=${Date.now()}`, alt: '', draggable: 'false' }) : null;
-    const reload = (fresh) => { Object.assign(s, fresh); render(); };
+    const reload = (fresh) => { Object.assign(s, withUnsaved(`/api/steps/${s.id}`, fresh)); render(); };
 
     // Drawing on the screenshot: blur, arrows, boxes, text labels and crop. Everything is stored as fractions
     // of the original picture; the server draws it (blur first) into every copy it serves.
@@ -742,6 +800,7 @@ async function showGuide(id) {
     const filePick = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async (e) => {
       const f = e.target.files[0]; if (!f) return;
       const form = new FormData(); form.append('screenshot', f);
+      await saveNow();
       const res = await fetch(`/api/steps/${s.id}/screenshot`, { method: 'PUT', body: form, headers: { Authorization: `Bearer ${token}` } });
       if (!res.ok) return toast((await res.json().catch(() => ({}))).detail || 'Upload failed');
       reload(await res.json());
@@ -836,7 +895,7 @@ async function showGuide(id) {
     const mine = g.is_mine || me.system;
     const lib = h('select', { disabled: !mine, title: mine ? '' : 'Only the person who made this guide can move it',
       onchange: async (e) => {
-        try { g = await api(`/api/guides/${id}`, { method: 'PATCH', body: { library: e.target.value } });
+        try { g = { ...await api(`/api/guides/${id}`, { method: 'PATCH', body: { library: e.target.value } }), steps: g.steps };
           if (g.library === 'private' && g.link_on) toast('Moved to your private library. Anyone with the share link can still open it.', { label: 'Turn off link', run: async () => {
             const x = await api(`/api/guides/${id}/link`, { method: 'PUT', body: { on: false } }); g = { ...x, steps: g.steps }; renderShare(); toast('Link turned off.');
           } });
@@ -851,7 +910,7 @@ async function showGuide(id) {
     api('/api/teams').then((ts) => dl.replaceChildren(...ts.map((t) => h('option', { value: t }))));
     const folder = h('input', { list: 'guide-folders', value: g.folder || '', placeholder: 'No folder', size: 16,
       title: 'Use / for subfolders, e.g. Onboarding/Accounts',
-      onchange: (e) => api(`/api/guides/${id}`, { method: 'PATCH', body: { folder: e.target.value } }).then((x) => { g = x; e.target.value = x.folder; toast('Folder saved'); }) });
+      onchange: (e) => api(`/api/guides/${id}`, { method: 'PATCH', body: { folder: e.target.value } }).then((x) => { g = { ...x, steps: g.steps }; e.target.value = x.folder; toast('Folder saved'); }) });
     const fl = h('datalist', { id: 'guide-folders' });
     api('/api/folders').then((fs) => fl.replaceChildren(...fs.map((f) => h('option', { value: f }))));
     return h('div', { class: 'libline' }, lib, h('span', { class: 'muted' }, '📁'), folder, fl, h('span', { class: 'muted' }, 'Team'), team, dl,
@@ -923,10 +982,11 @@ async function showPages() {
 async function showPage(pid) {
   let p = await api(`/api/pages/${pid}`);
   const guides = await api('/api/guides');
-  const save = async (fields) => { p = await api(`/api/pages/${pid}`, { method: 'PATCH', body: fields }); return p; };
-  const saveText = debounce((fields) => save(fields));
+  // Keeps the items on the screen, which hold what is being typed; saveItems takes the server's (it adds titles).
+  const save = async (fields) => { p = { ...await api(`/api/pages/${pid}`, { method: 'PATCH', body: fields }), items: p.items }; return p; };
+  const saveText = (fields) => saveSoon(`/api/pages/${pid}`, fields);
   const items = h('ol', { class: 'page-items' });
-  const saveItems = async () => { await save({ items: p.items.map(({ type, text, guide_id }) => ({ type, text, guide_id })) }); renderItems(); };
+  const saveItems = async () => { p = await api(`/api/pages/${pid}`, { method: 'PATCH', body: { items: p.items.map(({ type, text, guide_id }) => ({ type, text, guide_id })) } }); renderItems(); };
 
   function renderItems() {
     items.replaceChildren(...p.items.map((it, i) => {
@@ -987,6 +1047,7 @@ async function route() {
   if (!token) return showLogin();
   if (!me) {
     try { me = (await api('/api/ping')).user; } catch { return; }
+    if (unsaved.size) await saveNow();
   }
   $('#nav').hidden = false;
   $('#who').textContent = me.display_name;

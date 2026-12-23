@@ -185,13 +185,15 @@ def accept_invite(invite: str, password: str) -> dict:
     return get_user(u["id"])
 
 
-def change_password(user_id: str, current: str, new: str):
+def change_password(user_id: str, current: str, new: str, keep_token: str = "") -> int:
+    """Signs out every other device, in case someone else had the old password. Returns how many."""
     u = get_user(user_id)
     if not check_password(current, u["password_hash"]):
         raise AccountError("The current password is wrong.", 403)
     validate_password(new)
     with db.conn() as c:
         c.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new), user_id))
+        return c.execute("DELETE FROM tokens WHERE user_id=? AND token_hash<>?", (user_id, _sha(keep_token))).rowcount
 
 
 # ---------------- sign-in ----------------
