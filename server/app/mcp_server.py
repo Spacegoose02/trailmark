@@ -44,7 +44,7 @@ class Found(BaseModel):
     owner: str | None
     private: bool
     updated: str
-    link: str
+    link: str = Field(description="The share link, or the editor (needs sign-in) if the share link is off")
 
 
 class SearchResult(BaseModel):
@@ -132,7 +132,7 @@ class Endpoint:
                 Found(id=g["id"], title=g["title"], summary=g["description"], matching_step=g["match_text"],
                       steps=g["step_count"], folder=g["folder"], team=g["team"], owner=g["owner_name"],
                       private=g["library"] == "private", updated=time.strftime("%Y-%m-%d", time.localtime(g["updated_at"])),
-                      link=f"{site}/g/{g['share_id']}")
+                      link=f"{site}/g/{g['share_id']}" if g["link_on"] else f"{site}/app/#/guide/{g['id']}")
                 for g in found[:limit]])
 
         @server.tool(title="Read a guide", annotations=looks)

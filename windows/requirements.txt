@@ -4,3 +4,10 @@ uiautomation==2.0.*
 pystray==0.19.*
 pillow==11.*
 requests==2.32.*
+winrt-runtime==4.*
+winrt-Windows.Foundation==4!10.*
+winrt-Windows.Foundation.Collections==4!10.*
+winrt-Windows.Globalization==4!10.*
+winrt-Windows.Graphics.Imaging==4!10.*
+winrt-Windows.Media.Ocr==4!10.*
+winrt-Windows.Storage.Streams==4!10.*

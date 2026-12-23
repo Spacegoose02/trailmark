@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
 # What a draft key may call besides GET. The guide or step has to be in the person's own private library.
 _DRAFT_GUIDE = re.compile(r"^(PATCH /api/guides/\w+|POST /api/guides/\w+/steps(?:/manual)?|PUT /api/guides/\w+/(?:order|bulk))$")
 _DRAFT_STEP = re.compile(r"^((PATCH|DELETE) /api/steps/\w+|PUT /api/steps/\w+/screenshot)$")
-# Closed to every key, whatever its access.
+# Closed to every key, whatever its access: accounts, and removing a guide for good (deleting moves it to the trash).
 _PERSON_ONLY = re.compile(r"^/api/(admin|auth|keys|me/)")
 
 
@@ -93,6 +93,8 @@ def check(me: dict, method: str, path: str) -> str | None:
     access = me["key_access"]
     if _PERSON_ONLY.match(path):
         return "API keys can't manage accounts, devices or keys. Sign in to do that."
+    if method == "DELETE" and path.startswith("/api/trash/"):
+        return "API keys can't delete a guide for good. Sign in to do that."
     if method in ("GET", "HEAD") or access == "write":
         return None
     if access == "read":

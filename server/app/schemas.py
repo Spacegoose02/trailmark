@@ -181,6 +181,11 @@ class GuideBase(BaseModel):
     share_url: str = Field(description="Anyone with this link can read the guide")
     markdown_url: str = Field(description="The guide as plain Markdown, for anyone with the link")
     is_mine: bool
+    link_on: bool = Field(description="False while the share link is turned off")
+    review_days: int = Field(description="Ask for a check every so many days. 0 means never")
+    review_due: float | None = Field(description="When the next check is due")
+    reviewed_at: float | None
+    check_due: bool = Field(description="True once the check date has passed")
 
 
 class GuideSummary(GuideBase):
@@ -196,10 +201,46 @@ class Guide(GuideBase):
     steps: list[StepWithImage]
     owner: Person | None
     can_delete: bool
+    can_manage_link: bool
+    recorded_by: str | None = Field(description="Who recorded it, if an admin handed it to someone else")
+    reviewed_by: str | None = Field(description="Who last checked it")
+    downloads: dict[str, str] = Field(description="Signed addresses that work without signing in for one to two days, "
+                                                  "also with the link off: view, pdf, export.docx, export.html, "
+                                                  "export.md.zip")
     embed_url: str
     racky: RackyState | None
     translations: list[Translation]
     source: Source | None
+
+
+class TrashedGuide(BaseModel):
+    id: str
+    title: str
+    library: Literal["private", "shared"]
+    owner_id: str | None
+    owner_name: str | None
+    step_count: int
+    deleted_at: float
+    deleted_by_name: str | None
+    expires_at: float = Field(description="When it is removed for good")
+    is_mine: bool
+
+
+class Trash(BaseModel):
+    days: float
+    guides: list[TrashedGuide]
+
+
+class Owned(BaseModel):
+    private: int
+    shared: int
+    trash: int
+    pages: int
+
+
+class HandedOver(BaseModel):
+    moved: Owned
+    to: User
 
 
 class ViewDay(BaseModel):
@@ -266,6 +307,8 @@ class Page(BaseModel):
     share_url: str
     is_mine: bool
     can_delete: bool
+    link_on: bool
+    can_manage_link: bool
 
 
 class PageSummary(Page):

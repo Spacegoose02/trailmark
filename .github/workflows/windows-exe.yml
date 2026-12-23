@@ -30,6 +30,13 @@ jobs:
         run: |
           $v = if ("${{ github.ref }}" -match '^refs/tags/v(\d+\.\d+\.\d+)') { $Matches[1] } else { "0.0.0" }
           "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Tests and Windows API smoke test
+        working-directory: windows
+        run: |
+          pip install pytest==8.*
+          pytest -q tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }  # or the next command would hide a failed test
+          python -c "import winapi, trailmark_recorder as t; ws = winapi.app_windows(t.process_name); print(len(ws), 'windows'); [print(w['title'], winapi.window_rect(w['hwnd'])) for w in ws[:5]]"
       - name: Build Trailmark (installer folder and portable exe)
         working-directory: windows
         run: |
@@ -50,12 +57,15 @@ jobs:
           }
           & $iscc.FullName "/DAppVersion=${{ steps.version.outputs.version }}" installer.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Tests and Windows API smoke test
+      - name: Text recognition works in both built apps
         working-directory: windows
+        shell: pwsh
         run: |
-          pip install pytest==8.*
-          pytest -q tests
-          python -c "import winapi, trailmark_recorder as t; ws = winapi.app_windows(t.process_name); print(len(ws), 'windows'); [print(w['title'], winapi.window_rect(w['hwnd'])) for w in ws[:5]]"
+          foreach ($exe in "dist\Trailmark\Trailmark.exe", "dist\Trailmark.exe") {
+            $p = Start-Process $exe -ArgumentList "--check-text-recognition" -Wait -PassThru
+            "${exe}: exit code $($p.ExitCode) (0 works, 3 no language on this PC, 4 broken)"
+            if ($p.ExitCode -notin 0, 3) { throw "Text recognition is broken in $exe" }
+          }
       - name: Installer smoke test (install, check, uninstall)
         working-directory: windows
         shell: pwsh

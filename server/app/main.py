@@ -1,6 +1,8 @@
 """Trailmark server: stores recorded guides, serves the editor and shareable guide pages."""
 import asyncio
 import base64
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -28,17 +30,20 @@ from .schemas import returns
 
 TOKEN = os.environ.get("TRAILMARK_TOKEN", "").strip()
 PUBLIC_URL = os.environ.get("TRAILMARK_PUBLIC_URL", "").rstrip("/")
+TRASH_DAYS = float(os.environ.get("TRAILMARK_TRASH_DAYS", "").strip() or 30)  # then deleted guides go for good
 MERGE_WINDOW = 180  # seconds: typing into a field you just clicked becomes one step
 STATIC = Path(__file__).parent / "static"
 
 @asynccontextmanager
 async def lifespan(_app):
     _startup()
-    task = asyncio.create_task(racky.sync_loop(PUBLIC_URL)) if racky.enabled() else None
+    tasks = [asyncio.create_task(_empty_trash_loop())]
+    if racky.enabled():
+        tasks.append(asyncio.create_task(racky.sync_loop(PUBLIC_URL)))
     async with mcp_endpoint.running():
         yield
-    if task:
-        task.cancel()
+    for t in tasks:
+        t.cancel()
 
 
 API_INTRO = """Record a task once and get a step-by-step how-to guide with screenshots.
@@ -117,6 +122,37 @@ def share_url(g: dict) -> str:
     return f"{PUBLIC_URL}/g/{g['share_id']}"
 
 
+# Pictures and downloads for signed-in people. An <img> or a download can't send the bearer token, so the address
+# carries a signature that lasts one to two days. The share link isn't used: it may be turned off or replaced.
+SIG_PERIOD = 86400
+
+
+def _sig(what: str, item_id: str, period: int | None = None) -> str:
+    period = int(time.time() // SIG_PERIOD) if period is None else period
+    return hmac.new(TOKEN.encode(), f"{what}:{item_id}:{period}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _check_sig(what: str, item_id: str, k: str):
+    now = int(time.time() // SIG_PERIOD)
+    if not any(hmac.compare_digest(k.encode(), _sig(what, item_id, p).encode()) for p in (now, now - 1)):
+        raise HTTPException(403, "This address has expired. Reload the guide in Trailmark.")
+
+
+def step_image_url(step_id: str, v: int | None = None) -> str:
+    return f"/api/img/{step_id}.jpg?k={_sig('img', step_id)}" + (f"&v={v}" if v else "")
+
+
+@app.get("/api/img/{step_id}.jpg")
+def signed_img(step_id: str, k: str = ""):
+    """A step's picture for the editor. Addresses come from `image_url` and `cover_url`, and stop working in a day or two."""
+    _check_sig("img", step_id, k)
+    step = db.get_step(step_id)
+    f = images.served_file(step) if step and db.get_guide(step["guide_id"], with_steps=False) else None
+    if not f:
+        raise HTTPException(404)
+    return FileResponse(f, media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"})
+
+
 def markdown_url(g: dict) -> str:
     return f"{share_url(g)}/guide.md"
 
@@ -131,15 +167,22 @@ def with_urls(g: dict, me: dict | None = None) -> dict:
     g["share_url"] = share_url(g)
     g["markdown_url"] = markdown_url(g)
     g["racky"] = racky.state(g["id"]) if g.get("racky_note_id") or g.get("racky_error") else None
-    for k in [k for k in g if k.startswith("racky_")]:
+    for k in [k for k in g if k.startswith("racky_") or k in ("deleted_at", "deleted_by")]:
         g.pop(k)
+    g["link_on"] = bool(g["link_on"])
     owner = accounts.get_user(g["owner_id"]) if g.get("owner_id") else None
     g["owner"] = {"id": owner["id"], "display_name": owner["display_name"]} if owner else None
+    recorder = accounts.get_user(g["recorded_by"]) if g.get("recorded_by") else None
+    g["recorded_by"] = recorder["display_name"] if recorder else None
+    checker = accounts.get_user(g["reviewed_by"]) if g.get("reviewed_by") else None
+    g["reviewed_by"] = checker["display_name"] if checker else None
+    g["check_due"] = _check_due(g)
     if me is not None:
-        g["can_delete"] = can_delete(g, me)
+        g["can_delete"] = g["can_manage_link"] = can_delete(g, me)
         g["is_mine"] = g.get("owner_id") == me["id"]
     for s in g.get("steps", []):
-        s["image_url"] = f"/g/{g['share_id']}/img/{s['id']}.jpg?v={int(s['created_at'])}" if s["has_shot"] else None
+        s["image_url"] = step_image_url(s["id"], int(s["created_at"])) if s["has_shot"] else None
+    g["downloads"] = {what: f"/api/guides/{g['id']}/open/{what}?k={_sig('open', g['id'])}" for what in OPENERS}
     g["embed_url"] = f"{g['share_url']}?embed=1"
     g["translations"] = [{"id": t["id"], "language": t["language"], "share_url": share_url(t)}
                          for t in db_translations(g["id"]) if me is None or can_view(t, me)]
@@ -150,11 +193,15 @@ def with_urls(g: dict, me: dict | None = None) -> dict:
     return g
 
 
+def _check_due(g: dict) -> bool:
+    return bool(g.get("review_due")) and g["review_due"] <= time.time()
+
+
 def db_translations(guide_id: str) -> list[dict]:
     with db.conn() as c:
         return [dict(r) for r in c.execute(
-            "SELECT id, share_id, language, library, owner_id FROM guides WHERE source_id=? ORDER BY language",
-            (guide_id,))]
+            """SELECT id, share_id, language, library, owner_id FROM guides
+               WHERE source_id=? AND deleted_at IS NULL ORDER BY language""", (guide_id,))]
 
 
 def checkpoint(guide_id: str, me: dict, reason: str, force: bool = False):
@@ -353,6 +400,39 @@ def admin_reinvite(user_id: str, me: dict = Depends(admin)):
     return {"invite_url": invite_url(accounts.new_invite(user_id))}
 
 
+def _leaver(user_id: str) -> dict:
+    u = accounts.get_user(user_id)
+    if not u:
+        raise HTTPException(404, "No such user")
+    # Private guides are private from admins too, so this only opens up once the person can no longer sign in.
+    if not u["disabled"]:
+        raise HTTPException(409, "Disable this person first. Only the guides of someone who left can be handed over.")
+    return u
+
+
+@app.get("/api/admin/users/{user_id}/handover", responses=returns(schemas.Owned, 404, 409))
+def handover_info(user_id: str, me: dict = Depends(admin)):
+    """How much a disabled person still owns: private and shared guides, guides in the trash, and Pages."""
+    _leaver(user_id)
+    return db.owned_counts(user_id)
+
+
+class HandoverIn(BaseModel):
+    to: str
+
+
+@app.post("/api/admin/users/{user_id}/handover", responses=returns(schemas.HandedOver, 400, 404, 409))
+def handover(user_id: str, body: HandoverIn, me: dict = Depends(admin)):
+    """Make someone else the owner of everything a disabled person has. Private guides stay private, to the new owner."""
+    _leaver(user_id)
+    to = accounts.get_user(body.to)
+    if not to or to["disabled"]:
+        raise HTTPException(400, "Pick someone with an active account.")
+    moved = db.owned_counts(user_id)
+    db.hand_over(user_id, to["id"])
+    return {"moved": moved, "to": accounts.public(to)}
+
+
 @app.get("/api/teams", responses=returns(list[str]))
 def list_teams(me: dict = Depends(auth)):
     return db.teams()
@@ -395,16 +475,20 @@ def clean_folder(f: str | None) -> str | None:
 
 @app.get("/api/guides", responses=returns(list[schemas.GuideSummary]))
 def list_guides(library: str | None = None, team: str | None = None, q: str | None = None,
-                folder: str | None = None, me: dict = Depends(auth)):
-    """The guides you can see. `q` searches titles, summaries, step text and tips; `folder` includes subfolders."""
+                folder: str | None = None, check_due: bool = False, me: dict = Depends(auth)):
+    """The guides you can see. `q` searches titles, summaries, step text and tips; `folder` includes subfolders;
+    `check_due` keeps only guides whose "check again" date has passed."""
     out = []
-    for g in db.list_guides(me["id"], library, team, see_all=bool(me.get("system")), q=q, folder=folder):
+    for g in db.list_guides(me["id"], library, team, see_all=bool(me.get("system")), q=q, folder=folder,
+                            review_due=check_due):
+        g["link_on"] = bool(g["link_on"])
+        g["check_due"] = _check_due(g)
         g["share_url"] = share_url(g)
         g["markdown_url"] = markdown_url(g)
         g["racky_published"] = bool(g.get("racky_note_id"))
-        g["cover_url"] = f"/g/{g['share_id']}/img/{g['cover_step']}.jpg" if g.get("cover_step") else None
+        g["cover_url"] = step_image_url(g["cover_step"]) if g.get("cover_step") else None
         g["is_mine"] = g.get("owner_id") == me["id"]
-        out.append({k: v for k, v in g.items() if not k.startswith("racky_")})
+        out.append({k: v for k, v in g.items() if not k.startswith(("racky_", "deleted_")) and k not in ("recorded_by", "reviewed_by")})
     return out
 
 
@@ -487,13 +571,105 @@ def patch_guide(guide_id: str, body: GuideIn, me: dict = Depends(auth)):
 
 @app.delete("/api/guides/{guide_id}", responses=returns(schemas.Ok, 404))
 def delete_guide(guide_id: str, me: dict = Depends(auth)):
+    """Moves the guide to the trash, where it can be restored for TRAILMARK_TRASH_DAYS days. Its link stops working."""
     g = must_guide(guide_id, me)
     if not can_delete(g, me):
         raise HTTPException(403, "Only the person who made this guide, or an admin, can delete it.")
+    db.trash_guide(guide_id, me["id"])
+    return {"ok": True}
+
+
+# ---------- Trash ----------
+
+def _delete_for_good(guide_id: str):
     old_steps = history.step_ids_ever(guide_id)
     db.delete_guide(guide_id)
     history.purge_trash(old_steps)
+
+
+def _empty_expired():
+    for gid in db.expired_trash(TRASH_DAYS):
+        _delete_for_good(gid)
+
+
+async def _empty_trash_loop():
+    while True:
+        try:
+            await asyncio.to_thread(_empty_expired)
+        except Exception as e:  # try again next time rather than stop for good
+            print(f"Emptying the trash failed: {e!r}", flush=True)
+        await asyncio.sleep(3600)
+
+
+def _must_trashed(guide_id: str, me: dict) -> dict:
+    g = db.get_guide(guide_id, with_steps=False, trashed=True)
+    if not g or not g["deleted_at"] or not can_delete(g, me):
+        raise HTTPException(404, "That guide isn't in your trash.")
+    return g
+
+
+@app.get("/api/trash", responses=returns(schemas.Trash))
+def list_trash(me: dict = Depends(auth)):
+    """Deleted guides you can bring back: your own, and shared ones if you are an admin."""
+    out = [{**g, "expires_at": g["deleted_at"] + TRASH_DAYS * 86400, "is_mine": g["owner_id"] == me["id"]}
+           for g in db.list_trash(me["id"], bool(me.get("is_admin")), see_all=bool(me.get("system")))]
+    return {"days": TRASH_DAYS, "guides": out}
+
+
+@app.post("/api/trash/{guide_id}/restore", responses=returns(schemas.Guide, 404))
+def restore_guide(guide_id: str, me: dict = Depends(auth)):
+    _must_trashed(guide_id, me)
+    db.untrash_guide(guide_id)
+    return with_urls(must_guide(guide_id, me), me)
+
+
+@app.delete("/api/trash/{guide_id}", responses=returns(schemas.Ok, 404))
+def delete_for_good(guide_id: str, me: dict = Depends(auth)):
+    """Removes the guide, its history and its pictures. This can't be undone."""
+    _must_trashed(guide_id, me)
+    _delete_for_good(guide_id)
     return {"ok": True}
+
+
+# ---------- Share link: turn off, turn on, replace ----------
+
+class LinkIn(BaseModel):
+    on: bool | None = None
+    replace: bool = False
+
+
+@app.put("/api/guides/{guide_id}/link", responses=returns(schemas.Guide, 404))
+def guide_link(guide_id: str, body: LinkIn, me: dict = Depends(auth)):
+    """`{on: false}` stops the share link, embeds and downloads. `{replace: true}` makes a new link and stops the old one."""
+    g = must_guide(guide_id, me)
+    if not can_delete(g, me):
+        raise HTTPException(403, "Only the person who made this guide, or an admin, can change its link.")
+    db.set_link("guides", guide_id, body.on, body.replace)
+    return with_urls(must_guide(guide_id, me), me)
+
+
+# ---------- "Check this guide again" reminders ----------
+
+class ReviewIn(BaseModel):
+    days: int
+
+
+@app.put("/api/guides/{guide_id}/review", responses=returns(schemas.Guide, 400, 404))
+def set_review(guide_id: str, body: ReviewIn, me: dict = Depends(auth)):
+    """Ask for the guide to be checked every `days` days. 0 turns the reminder off."""
+    must_guide(guide_id, me)
+    if not 0 <= body.days <= 3650:
+        raise HTTPException(400, "days is 0 (never) to 3650")
+    db.set_review(guide_id, body.days)
+    return with_urls(must_guide(guide_id, me), me)
+
+
+@app.post("/api/guides/{guide_id}/reviewed", responses=returns(schemas.Guide, 404))
+def mark_reviewed(guide_id: str, me: dict = Depends(auth)):
+    """The guide is still correct: note who checked it and start the wait for the next check."""
+    must_guide(guide_id, me)
+    db.mark_reviewed(guide_id, me["id"])
+    return with_urls(must_guide(guide_id, me), me)
 
 
 @app.post("/api/guides/{guide_id}/steps", responses=returns(schemas.StepAdded, 400, 404))
@@ -620,9 +796,7 @@ def patch_step(step_id: str, body: StepPatch, me: dict = Depends(auth)):
 
 
 def with_step_url(step: dict) -> dict:
-    g = db.get_guide(step["guide_id"], with_steps=False)
-    step["image_url"] = (f"/g/{g['share_id']}/img/{step['id']}.jpg?v={int(time.time())}"
-                         if step["has_shot"] else None)
+    step["image_url"] = step_image_url(step["id"], int(time.time())) if step["has_shot"] else None
     return step
 
 
@@ -1013,14 +1187,17 @@ def must_page(page_id: str, me: dict) -> dict:
 def page_view(p: dict, me: dict) -> dict:
     p = dict(p)
     p["share_url"] = f"{PUBLIC_URL}/p/{p['share_id']}"
+    p["link_on"] = bool(p["link_on"])
     p["is_mine"] = p["owner_id"] == me["id"]
     p["can_delete"] = p["is_mine"] or bool(me.get("system")) or (p["library"] == "shared" and bool(me.get("is_admin")))
+    p["can_manage_link"] = p["can_delete"]
     items = []
     for it in p["items"]:
         if it.get("type") == "guide":
             g = db.get_guide(it.get("guide_id"), with_steps=False)
             items.append({**it, "title": g["title"] if g and can_view(g, me) else None,
-                          "missing": not g, "hidden": bool(g) and not can_view(g, me)})
+                          "missing": not g, "hidden": bool(g) and not can_view(g, me),
+                          "link_off": bool(g) and not g["link_on"]})
         else:
             items.append(it)
     p["items"] = items
@@ -1035,9 +1212,10 @@ def _clean_items(items: list[dict], me: dict, old: list[dict]) -> list[dict]:
         if t in ("heading", "text"):
             out.append({"type": t, "text": str(it.get("text") or "")[:(200 if t == "heading" else 8000)]})
         elif t == "guide":
-            g = db.get_guide(str(it.get("guide_id")), with_steps=False)
-            # You can add guides you can see; one a colleague added earlier stays even if it is private to them.
-            if g and (can_view(g, me) or g["id"] in known):
+            g = db.get_guide(str(it.get("guide_id")), with_steps=False, trashed=True)
+            # You can add guides you can see; one a colleague added earlier stays even if it is private to them,
+            # and one in the trash keeps its place in case it is restored.
+            if g and (g["id"] in known or (can_view(g, me) and not g["deleted_at"])):
                 out.append({"type": "guide", "guide_id": g["id"]})
     return out
 
@@ -1080,6 +1258,15 @@ def patch_page(page_id: str, body: PageIn, me: dict = Depends(auth)):
     return page_view(db.get_page(page_id), me)
 
 
+@app.put("/api/pages/{page_id}/link", responses=returns(schemas.Page, 404))
+def page_link(page_id: str, body: LinkIn, me: dict = Depends(auth)):
+    """Turn a Page's link on or off, or replace it, as for guides."""
+    if not page_view(must_page(page_id, me), me)["can_manage_link"]:
+        raise HTTPException(403, "Only the person who made this page, or an admin, can change its link.")
+    db.set_link("pages", page_id, body.on, body.replace)
+    return page_view(db.get_page(page_id), me)
+
+
 @app.delete("/api/pages/{page_id}", responses=returns(schemas.Ok, 404))
 def delete_page(page_id: str, me: dict = Depends(auth)):
     p = page_view(must_page(page_id, me), me)
@@ -1093,9 +1280,19 @@ def delete_page(page_id: str, me: dict = Depends(auth)):
 
 def _public(share_id: str) -> dict:
     g = db.get_guide(share_id=share_id)
-    if not g:
+    if not g or not g["link_on"]:
         raise HTTPException(404, "Guide not found")
     return g
+
+
+def _gone(what: str) -> HTMLResponse:
+    """For readers: the same page whether the link was turned off, replaced or never existed."""
+    return HTMLResponse(f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Link not available</title></head>
+<body style="font:16px/1.5 system-ui,sans-serif;color:#1d2333;max-width:460px;margin:15vh auto;padding:0 20px">
+<h1 style="font-size:22px">This link doesn't work</h1>
+<p>The {what} was removed, or its link was turned off or replaced. Ask the person who sent it for a new link.</p>
+</body></html>""", 404)
 
 
 _img_file = images.served_file
@@ -1113,6 +1310,7 @@ def _languages(g: dict) -> str:
     if not original:
         return ""
     family = [original] + [db.get_guide(t["id"], with_steps=False) for t in db_translations(original["id"])]
+    family = [x for x in family if x and x["link_on"]]
     if len(family) < 2:
         return ""
     links = []
@@ -1125,7 +1323,10 @@ def _languages(g: dict) -> str:
 
 @app.get("/g/{share_id}", response_class=HTMLResponse)
 def view(share_id: str, print: int = 0, embed: int = 0):
-    g = _public(share_id)
+    try:
+        g = _public(share_id)
+    except HTTPException:
+        return _gone("guide")
     db.count_view(g["id"])
     base = f"/g/{share_id}"
     src = lambda s: f"{base}/img/{s['id']}.jpg?v={int(s['created_at'])}" if _img_file(s) else None  # noqa: E731
@@ -1155,8 +1356,10 @@ def view_json(share_id: str):
 
 def guide_markdown(g: dict, site: str) -> str:
     """The guide as Markdown with full image links. Only what the share page shows: no page addresses, recorded
-    labels or notes about blurred areas."""
-    return render_markdown(g, lambda s: f"{site}/g/{g['share_id']}/img/{s['id']}.jpg" if _img_file(s) else None)
+    labels or notes about blurred areas. With the share link off, only signed-in callers get here, and the images use
+    signed addresses."""
+    src = lambda s: f"/g/{g['share_id']}/img/{s['id']}.jpg" if g["link_on"] else step_image_url(s["id"])  # noqa: E731
+    return render_markdown(g, lambda s: site + src(s) if _img_file(s) else None)
 
 
 @app.get("/g/{share_id}/guide.md", response_class=PlainTextResponse)
@@ -1180,10 +1383,7 @@ def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60] or "guide"
 
 
-@app.get("/g/{share_id}/export.html")
-def export_html(share_id: str):
-    g = _public(share_id)
-
+def _export_html(g: dict) -> Response:
     def data_uri(s):
         f = _img_file(s)
         return "data:image/jpeg;base64," + base64.b64encode(f.read_bytes()).decode() if f else None
@@ -1193,9 +1393,7 @@ def export_html(share_id: str):
                     headers={"Content-Disposition": f'attachment; filename="{_slug(g["title"])}.html"'})
 
 
-@app.get("/g/{share_id}/export.docx")
-def export_docx(share_id: str):
-    g = _public(share_id)
+def _export_docx(g: dict) -> Response:
     return Response(render_docx(g, _img_file),
                     media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     headers={"Content-Disposition": f'attachment; filename="{_slug(g["title"])}.docx"'})
@@ -1205,14 +1403,14 @@ def export_docx(share_id: str):
 def view_page(share_id: str, print: int = 0):
     """A Page: anyone with the link can read it, like a guide's share link."""
     p = db.get_page(share_id=share_id)
-    if not p:
-        raise HTTPException(404, "Page not found")
+    if not p or not p["link_on"]:
+        return _gone("page")
     sections = []
     for it in p["items"]:
         if it.get("type") == "guide":
             g = db.get_guide(it.get("guide_id"))
-            if not g:
-                continue
+            if not g or not g["link_on"]:
+                continue  # deleted, or its link is off: nobody without an account sees it, here included
             db.count_view(g["id"])
             base = f"/g/{g['share_id']}"
             sections.append({"type": "guide", "guide": g,
@@ -1223,9 +1421,7 @@ def view_page(share_id: str, print: int = 0):
     return render_page(p, sections, '<button onclick="print()">Save as PDF</button>', auto_print=bool(print))
 
 
-@app.get("/g/{share_id}/export.md.zip")
-def export_md(share_id: str):
-    g = _public(share_id)
+def _export_md(g: dict) -> Response:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         names = {}
@@ -1237,6 +1433,40 @@ def export_md(share_id: str):
         z.writestr("README.md", render_markdown(g, lambda s: names.get(s["id"])))
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{_slug(g["title"])}.zip"'})
+
+
+@app.get("/g/{share_id}/export.html")
+def export_html(share_id: str):
+    return _export_html(_public(share_id))
+
+
+@app.get("/g/{share_id}/export.docx")
+def export_docx(share_id: str):
+    return _export_docx(_public(share_id))
+
+
+@app.get("/g/{share_id}/export.md.zip")
+def export_md(share_id: str):
+    return _export_md(_public(share_id))
+
+
+def _open_view(g: dict, auto_print: bool = False) -> HTMLResponse:
+    src = lambda s: step_image_url(s["id"]) if _img_file(s) else None  # noqa: E731
+    return HTMLResponse(render_guide(g, src, '<button onclick="print()">Save as PDF</button>', auto_print=auto_print))
+
+
+OPENERS = {"view": _open_view, "pdf": lambda g: _open_view(g, True), "export.docx": _export_docx,
+           "export.html": _export_html, "export.md.zip": _export_md}
+
+
+@app.get("/api/guides/{guide_id}/open/{what}")
+def open_guide(guide_id: str, what: str, k: str = ""):
+    """View or download a guide from the editor, also while its share link is off. Addresses come from `downloads`."""
+    _check_sig("open", guide_id, k)
+    g = db.get_guide(guide_id)
+    if not g or what not in OPENERS:
+        raise HTTPException(404, "Guide not found")
+    return OPENERS[what](g)
 
 
 # ---------- Recorder downloads ----------

@@ -2,6 +2,27 @@
 
 What was built, why, and what broke along the way. Newest first.
 
+## 2026-12-23: link controls, trash, handover, reminders, and blur in the Windows app
+
+**Share links** can be turned off (`link_on`) or replaced (a new `share_id`). The editor used to load its pictures and
+downloads through the share link, which would have broken them. They now use addresses signed with the server key
+(HMAC, valid one to two days), because an `<img>` can't send a bearer token.
+
+**Trash.** `DELETE /api/guides/{id}` sets `deleted_at`. `db.get_guide` hides trashed guides unless asked, so share
+pages, comments, jobs and Racky sync all treat them as gone. An hourly task removes them after `TRAILMARK_TRASH_DAYS`.
+A Page keeps a trashed guide's place, in case it is restored.
+
+**Handover** changes the owner of everything a disabled person has. It refuses active accounts on purpose: admins
+can't read private guides, and handover to yourself would have been a way around that.
+
+**Reminders** and link changes don't touch `updated_at`, so they don't mark translations stale or trigger a Racky sync.
+
+**Windows blur.** The extension can cover text before the picture is taken because it knows the page. In other
+programs, asking UI Automation for every control is slow and many apps answer badly, so the app reads the picture
+itself with Windows' own OCR (`Windows.Media.Ocr`), in memory on a separate thread, and blurs before uploading.
+The build reads sample pictures on a real Windows machine. That showed that Windows drops any line with several 1s in
+a row, so a private value you type also blurs its field by position. The build also checks that the OCR parts made it into both exes with `Trailmark.exe --check-text-recognition`.
+
 ## 2026-12-23: AI assistants
 
 **MCP server.** `/mcp` lets assistants search, read and draft guides. It uses the official Python SDK, because the
