@@ -97,8 +97,13 @@ Every signed-in person can use **Polish with AI**. The GPU handles one request a
 polish at once their guides take turns step by step; the button shows "sharing the AI with N others". See
 [Server setup: the GPU](server-setup.md#the-gpu-nvidia-t1000-8-gb).
 
-## Scripts and the server key
+## API keys, scripts and the server key
 
-The server key (`TRAILMARK_TOKEN`) still works as a bearer token for scripts and acts as an admin that sees every
-guide. Keep it on the server. For automation that acts as a person, sign in with `POST /api/auth/login` and use the
-token it returns (see [API](api.md)).
+Give a script or an AI assistant its own **API key** from your account page (click your name, top right). A key acts as
+you with less access: read only, read and write drafts, or read and edit. It can't manage people, devices or other
+keys, even if you are an admin. See [AI assistants](ai-assistants.md#api-keys).
+
+Disabling someone, or resetting their password from **People**, also deletes their API keys.
+
+The server key (`TRAILMARK_TOKEN`) acts as an admin that sees every guide. Keep it on the server and use it only for
+setup.

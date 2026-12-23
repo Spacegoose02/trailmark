@@ -151,16 +151,18 @@ def update_user(user_id: str, fields: dict) -> dict:
             c.execute(f"UPDATE users SET {', '.join(f'{k}=?' for k in allowed)} WHERE id=?", (*allowed.values(), user_id))
             if allowed.get("disabled"):
                 c.execute("DELETE FROM tokens WHERE user_id=?", (user_id,))  # signs them out everywhere
+                c.execute("DELETE FROM api_keys WHERE user_id=?", (user_id,))
     return public(get_user(user_id))
 
 
 def new_invite(user_id: str) -> str:
-    """A fresh invite / password-reset link. Signs the person out everywhere."""
+    """A fresh invite / password-reset link. Signs the person out everywhere and removes their API keys."""
     invite = secrets.token_urlsafe(24)
     with db.conn() as c:
         c.execute("UPDATE users SET invite_hash=?, invite_expires=? WHERE id=?",
                   (_sha(invite), time.time() + INVITE_DAYS * 86400, user_id))
         c.execute("DELETE FROM tokens WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM api_keys WHERE user_id=?", (user_id,))
     return invite
 
 

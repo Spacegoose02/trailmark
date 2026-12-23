@@ -10,6 +10,7 @@
 | [Editing and sharing](editing-and-sharing.md) | Search and folders, the editor, find private info, drawing and crop, comments, history, AI polish, translation, share links, embeds, Word/PDF/HTML/Markdown, Pages |
 | [Racky integration](racky.md) | Publishing guides to Racky notes and doc sites, sync, conflicts |
 | [Troubleshooting](troubleshooting.md) | Common problems with sign-in, recording, the AI, Guide me and the Windows app |
+| [AI assistants](ai-assistants.md) | Connecting Claude or another assistant, API keys and what each can do, Markdown links |
 | [API](api.md) | Endpoints for recorders and scripts |
 | [Dev log](devlog.md) | What was built when, decisions, bugs found and fixed |
 

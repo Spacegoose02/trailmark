@@ -163,6 +163,8 @@ From the shared page (or **Download…** in the editor) people can:
 - **Download HTML**: one self-contained file with the screenshots inside; works offline and can be emailed.
 - **Word**: a `.docx` with numbered steps, tips and screenshots, to edit further or attach to a change request.
 - **Markdown**: a zip with `README.md` and an `images/` folder, for wikis and repos.
+- **Copy Markdown link**: a link to the guide as plain Markdown, for an AI assistant or a script. Anyone with the link
+  can read it, like the share link.
 
 **Embed** copies an `<iframe>` for SharePoint, Confluence, Notion or any page that takes HTML. The embedded view is
 compact, always shows the latest version, and links to the full guide.

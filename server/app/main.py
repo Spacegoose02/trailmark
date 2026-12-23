@@ -13,17 +13,20 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Security, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from . import accounts, ai, db, history, images, privacy, racky
+from . import accounts, ai, api_keys, db, history, images, mcp_server, privacy, racky, schemas
 from .describe import describe
 from .docx_export import render_docx
 from .render import GUIDE_ME, render_guide, render_markdown, render_page
+from .schemas import returns
 
 TOKEN = os.environ.get("TRAILMARK_TOKEN", "").strip()
 PUBLIC_URL = os.environ.get("TRAILMARK_PUBLIC_URL", "").rstrip("/")
@@ -37,12 +40,25 @@ async def lifespan(_app):
     tasks = [asyncio.create_task(_empty_trash_loop())]
     if racky.enabled():
         tasks.append(asyncio.create_task(racky.sync_loop(PUBLIC_URL)))
-    yield
+    async with mcp_endpoint.running():
+        yield
     for t in tasks:
         t.cancel()
 
 
-app = FastAPI(title="Trailmark", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
+API_INTRO = """Record a task once and get a step-by-step how-to guide with screenshots.
+
+**Signing in.** Send `Authorization: Bearer <key>` with every call. For scripts and AI tools, make an API key on your
+account page (`tmk_...`) and give it the least access it needs: `read`, `draft` (read, and write private guides of
+your own) or `write`. `POST /api/auth/login` returns a full-access token (`tm_...`) for recorders.
+
+**Common calls.** Search with `GET /api/guides?q=...`, read one with `GET /api/guides/{guide_id}` or its
+`markdown_url`, and create a whole guide with `POST /api/guides` and `steps`.
+
+AI assistants can connect to `/mcp` (Model Context Protocol, Streamable HTTP) with the same API key."""
+
+app = FastAPI(title="Trailmark", description=API_INTRO, docs_url="/api/docs", openapi_url="/api/openapi.json",
+              lifespan=lifespan)
 # Recorders (extension, Windows app) call the API from other origins; auth is by bearer token.
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -51,6 +67,7 @@ def _startup():
     global TOKEN
     db.init()
     accounts.init()
+    api_keys.init()
     if not TOKEN:
         # No server key configured: create one on first start and keep it in the data folder.
         f = db.DATA_DIR / "token.txt"
@@ -62,11 +79,23 @@ def _startup():
               flush=True)
 
 
-def auth(authorization: str = Header(default="")) -> dict:
-    """The signed-in person (per-device token), or the server key acting as a non-person admin."""
-    got = authorization.removeprefix("Bearer ").strip()
-    if got and TOKEN and secrets.compare_digest(got, TOKEN):
+bearer = HTTPBearer(auto_error=False, scheme_name="Bearer",
+                    description="An API key from your account page (`tmk_...`) or a sign-in token (`tm_...`).")
+
+
+def auth(request: Request, creds: HTTPAuthorizationCredentials | None = Security(bearer)) -> dict:
+    """The signed-in person (device token or API key), or the server key acting as a non-person admin."""
+    got = creds.credentials.strip() if creds else ""
+    if got and TOKEN and secrets.compare_digest(got.encode(), TOKEN.encode()):
         return dict(accounts.SYSTEM)
+    if got.startswith(api_keys.PREFIX):
+        u = api_keys.user_for_key(got)
+        if not u:
+            raise HTTPException(401, "This API key is wrong, expired or revoked.")
+        refused = api_keys.check(u, request.method, request.scope["path"])  # the path the router matched
+        if refused:
+            raise HTTPException(403, refused)
+        return u
     u = accounts.user_for_token(got)
     if not u:
         raise HTTPException(401, "Please sign in again.")
@@ -124,9 +153,19 @@ def signed_img(step_id: str, k: str = ""):
     return FileResponse(f, media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"})
 
 
+def markdown_url(g: dict) -> str:
+    return f"{share_url(g)}/guide.md"
+
+
+def site_url(request: Request) -> str:
+    """This server's address, for links that have to work outside the browser."""
+    return PUBLIC_URL or str(request.base_url).rstrip("/")
+
+
 def with_urls(g: dict, me: dict | None = None) -> dict:
     g = dict(g)
     g["share_url"] = share_url(g)
+    g["markdown_url"] = markdown_url(g)
     g["racky"] = racky.state(g["id"]) if g.get("racky_note_id") or g.get("racky_error") else None
     for k in [k for k in g if k.startswith("racky_") or k in ("deleted_at", "deleted_by")]:
         g.pop(k)
@@ -207,13 +246,13 @@ def _acct(fn, *a, **kw):
         raise HTTPException(e.status, str(e))
 
 
-@app.get("/api/auth")
+@app.get("/api/auth", responses=returns(schemas.SetupStatus, signed_in=False))
 def auth_status():
     """Public: whether first-time setup is needed."""
     return {"setup_needed": accounts.count_users() == 0}
 
 
-@app.post("/api/auth/setup")
+@app.post("/api/auth/setup", responses=returns(schemas.SignedIn, 400, 403, 409, signed_in=False))
 def setup(body: SetupIn):
     """Create the first admin. Needs the setup key from the server log (or TRAILMARK_TOKEN)."""
     if accounts.count_users() > 0:
@@ -227,19 +266,19 @@ def setup(body: SetupIn):
     return {"user": user, "token": token}
 
 
-@app.post("/api/auth/login")
+@app.post("/api/auth/login", responses=returns(schemas.SignedIn, 401, 429, signed_in=False))
 def login(body: LoginIn):
     user, token = _acct(accounts.login, body.username, body.password, body.device)
     return {"user": user, "token": token}
 
 
-@app.post("/api/auth/logout")
-def logout(authorization: str = Header(default=""), me: dict = Depends(auth)):
+@app.post("/api/auth/logout", responses=returns(schemas.Ok))
+def logout(authorization: str = Header(default="", include_in_schema=False), me: dict = Depends(auth)):
     accounts.logout(authorization.removeprefix("Bearer ").strip())
     return {"ok": True}
 
 
-@app.get("/api/auth/invite/{invite}")
+@app.get("/api/auth/invite/{invite}", responses=returns(schemas.Invited, 410, signed_in=False))
 def invite_info(invite: str):
     u = accounts.invite_user(invite)
     if not u:
@@ -252,16 +291,16 @@ class InviteAccept(BaseModel):
     device: str = "Web browser"
 
 
-@app.post("/api/auth/invite/{invite}")
+@app.post("/api/auth/invite/{invite}", responses=returns(schemas.SignedIn, 400, 410, signed_in=False))
 def invite_accept(invite: str, body: InviteAccept):
     u = _acct(accounts.accept_invite, invite, body.password)
     _, token = _acct(accounts.login, u["username"], body.password, body.device)
     return {"user": accounts.public(u), "token": token}
 
 
-@app.get("/api/me")
+@app.get("/api/me", responses=returns(schemas.Me))
 def me_info(me: dict = Depends(auth)):
-    return {**accounts.public(me), "devices": [] if me.get("system") else accounts.list_tokens(me["id"])}
+    return {**accounts.public(me), "devices": [] if me.get("system") or me.get("key_id") else accounts.list_tokens(me["id"])}
 
 
 class PasswordIn(BaseModel):
@@ -269,7 +308,7 @@ class PasswordIn(BaseModel):
     password: str
 
 
-@app.put("/api/me/password")
+@app.put("/api/me/password", responses=returns(schemas.Ok, 400))
 def me_password(body: PasswordIn, me: dict = Depends(auth)):
     if me.get("system"):
         raise HTTPException(400, "The server key has no password.")
@@ -277,10 +316,41 @@ def me_password(body: PasswordIn, me: dict = Depends(auth)):
     return {"ok": True}
 
 
-@app.delete("/api/me/devices/{token_id}")
+@app.delete("/api/me/devices/{token_id}", responses=returns(schemas.Ok))
 def me_revoke(token_id: str, me: dict = Depends(auth)):
     if not me.get("system"):
         accounts.revoke_token(me["id"], token_id)
+    return {"ok": True}
+
+
+class KeyIn(BaseModel):
+    name: str
+    access: Literal["read", "draft", "write"] = Field(
+        "read", description="read: look at guides. draft: also write private guides of your own. "
+                            "write: also change guides the way you can in the editor.")
+    expires_in_days: int | None = Field(None, ge=1, le=3650, description="Leave out for a key that doesn't expire")
+
+
+@app.get("/api/keys", responses=returns(list[schemas.ApiKey]))
+def list_keys(me: dict = Depends(auth)):
+    """Your API keys. An API key can't call this."""
+    return [] if me.get("system") else api_keys.list_keys(me["id"])
+
+
+@app.post("/api/keys", responses=returns(schemas.NewApiKey, 400))
+def add_key(body: KeyIn, me: dict = Depends(auth)):
+    """Make an API key that acts as you, with less access. The key is only in this response."""
+    if me.get("system"):
+        raise HTTPException(400, "Sign in as a person to make API keys.")
+    info, key = api_keys.create(me["id"], body.name, body.access, body.expires_in_days)
+    return {**info, "key": key}
+
+
+@app.delete("/api/keys/{key_id}", responses=returns(schemas.Ok))
+def delete_key(key_id: str, me: dict = Depends(auth)):
+    """Revoke a key. It stops working right away."""
+    if not me.get("system"):
+        api_keys.revoke(me["id"], key_id)
     return {"ok": True}
 
 
@@ -302,18 +372,18 @@ class UserPatch(BaseModel):
     disabled: bool | None = None
 
 
-@app.get("/api/admin/users")
+@app.get("/api/admin/users", responses=returns(list[schemas.User]))
 def admin_users(me: dict = Depends(admin)):
     return accounts.list_users()
 
 
-@app.post("/api/admin/users")
+@app.post("/api/admin/users", responses=returns(schemas.UserInvited, 400, 409))
 def admin_add_user(body: UserIn, me: dict = Depends(admin)):
     user, invite = _acct(accounts.create_user, body.username, body.display_name, body.team, body.is_admin)
     return {"user": user, "invite_url": invite_url(invite)}
 
 
-@app.patch("/api/admin/users/{user_id}")
+@app.patch("/api/admin/users/{user_id}", responses=returns(schemas.User, 400, 404))
 def admin_patch_user(user_id: str, body: UserPatch, me: dict = Depends(admin)):
     if not accounts.get_user(user_id):
         raise HTTPException(404, "No such user")
@@ -322,7 +392,7 @@ def admin_patch_user(user_id: str, body: UserPatch, me: dict = Depends(admin)):
     return accounts.update_user(user_id, body.model_dump())
 
 
-@app.post("/api/admin/users/{user_id}/invite")
+@app.post("/api/admin/users/{user_id}/invite", responses=returns(schemas.InviteLink, 404))
 def admin_reinvite(user_id: str, me: dict = Depends(admin)):
     """A new sign-up / password-reset link. Signs the person out of every device."""
     if not accounts.get_user(user_id):
@@ -340,7 +410,7 @@ def _leaver(user_id: str) -> dict:
     return u
 
 
-@app.get("/api/admin/users/{user_id}/handover")
+@app.get("/api/admin/users/{user_id}/handover", responses=returns(schemas.Owned, 404, 409))
 def handover_info(user_id: str, me: dict = Depends(admin)):
     """How much a disabled person still owns: private and shared guides, guides in the trash, and Pages."""
     _leaver(user_id)
@@ -351,7 +421,7 @@ class HandoverIn(BaseModel):
     to: str
 
 
-@app.post("/api/admin/users/{user_id}/handover")
+@app.post("/api/admin/users/{user_id}/handover", responses=returns(schemas.HandedOver, 400, 404, 409))
 def handover(user_id: str, body: HandoverIn, me: dict = Depends(admin)):
     """Make someone else the owner of everything a disabled person has. Private guides stay private, to the new owner."""
     _leaver(user_id)
@@ -363,16 +433,17 @@ def handover(user_id: str, body: HandoverIn, me: dict = Depends(admin)):
     return {"moved": moved, "to": accounts.public(to)}
 
 
-@app.get("/api/teams")
+@app.get("/api/teams", responses=returns(list[str]))
 def list_teams(me: dict = Depends(auth)):
     return db.teams()
 
 
 # ---------- Guides ----------
 
-@app.get("/api/ping")
+@app.get("/api/ping", responses=returns(schemas.Ping))
 def ping(me: dict = Depends(auth)):
-    return {"ok": True, "app": "trailmark", "ai": ai.info(), "user": accounts.public(me)}
+    return {"ok": True, "app": "trailmark", "ai": ai.info(), "user": accounts.public(me),
+            "access": me.get("key_access", "full")}
 
 
 class GuideIn(BaseModel):
@@ -384,13 +455,25 @@ class GuideIn(BaseModel):
     folder: str | None = None
 
 
+class NewStep(BaseModel):
+    text: str = Field(min_length=1, max_length=4000,
+                      description="One action. Put on-screen labels in **bold** and typed values in `backticks`")
+    tip: str = Field("", max_length=4000)
+    image: str | None = Field(None, max_length=20_000_000,
+                              description="A screenshot as base64 (PNG, JPEG or WebP), with or without a data: prefix")
+
+
+class NewGuide(GuideIn):
+    steps: list[NewStep] = Field([], max_length=200)
+
+
 def clean_folder(f: str | None) -> str | None:
     if f is None:
         return None
     return "/".join(p.strip() for p in f.strip().strip("/").split("/") if p.strip())[:120]
 
 
-@app.get("/api/guides")
+@app.get("/api/guides", responses=returns(list[schemas.GuideSummary]))
 def list_guides(library: str | None = None, team: str | None = None, q: str | None = None,
                 folder: str | None = None, check_due: bool = False, me: dict = Depends(auth)):
     """The guides you can see. `q` searches titles, summaries, step text and tips; `folder` includes subfolders;
@@ -401,6 +484,7 @@ def list_guides(library: str | None = None, team: str | None = None, q: str | No
         g["link_on"] = bool(g["link_on"])
         g["check_due"] = _check_due(g)
         g["share_url"] = share_url(g)
+        g["markdown_url"] = markdown_url(g)
         g["racky_published"] = bool(g.get("racky_note_id"))
         g["cover_url"] = step_image_url(g["cover_step"]) if g.get("cover_step") else None
         g["is_mine"] = g.get("owner_id") == me["id"]
@@ -408,26 +492,67 @@ def list_guides(library: str | None = None, team: str | None = None, q: str | No
     return out
 
 
-@app.post("/api/guides")
-def create_guide(body: GuideIn, me: dict = Depends(auth)):
+@app.post("/api/guides", responses=returns(schemas.Guide, 400))
+def create_guide(body: NewGuide, me: dict = Depends(auth)):
+    """Create a guide. Recorders send only a title and add steps as they happen; scripts and AI tools can send the
+    whole guide at once in `steps`. If any part is wrong, nothing is created."""
+    return with_urls(make_guide(body, me), me)
+
+
+def make_guide(body: NewGuide, me: dict) -> dict:
     library = body.library or ("shared" if me.get("system") else "private")
     if library not in ("private", "shared"):
         raise HTTPException(400, "library is private or shared")
+    draft_only_private(library, me)
+    pictures = [_decode_picture(s.image, i) for i, s in enumerate(body.steps, 1)]
     g = db.create_guide(body.title.strip() or time.strftime("Recording %b %d, %H:%M"), body.start_url,
                         owner_id=me["id"], library=library, team=(body.team or me.get("team") or "").strip())
-    if body.folder:
-        db.update_guide(g["id"], {"folder": clean_folder(body.folder)})
-        g = db.get_guide(g["id"], with_steps=False)
-    g["steps"] = []
-    return with_urls(g, me)
+    try:
+        db.update_guide(g["id"], {"folder": clean_folder(body.folder) or None, "description": body.description})
+        for s, picture in zip(body.steps, pictures):
+            step = db.add_step(g["id"], {"kind": "note", "text": s.text.strip(), "tip": s.tip.strip(),
+                                         "has_shot": bool(picture)})
+            if picture:
+                if privacy.AUTO and privacy.available():
+                    step = db.update_step(step["id"], {"redactions": _find_boxes(g["id"], step, picture)})
+                images.save_upload(step, picture)
+    except Exception:
+        db.delete_guide(g["id"])
+        raise
+    return db.get_guide(g["id"])
 
 
-@app.get("/api/guides/{guide_id}")
+def draft_only_private(library: str, me: dict):
+    if library == "shared" and me.get("key_access") == "draft":
+        raise HTTPException(403, "This API key can only make private drafts. Share the guide from the editor.")
+
+
+def _to_jpeg(raw: bytes) -> tuple[bytes, int, int]:
+    """An uploaded picture as a JPEG, with its size. Raises if it isn't a picture."""
+    from PIL import Image
+    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=88)
+    return buf.getvalue(), img.width, img.height
+
+
+def _decode_picture(image: str | None, n: int) -> bytes | None:
+    if not image:
+        return None
+    if image.startswith("data:"):
+        image = image.partition(",")[2]
+    try:
+        return _to_jpeg(base64.b64decode(image))[0]
+    except Exception:
+        raise HTTPException(400, f"The image in step {n} isn't a base64 picture.")
+
+
+@app.get("/api/guides/{guide_id}", responses=returns(schemas.Guide, 404))
 def get_guide(guide_id: str, me: dict = Depends(auth)):
     return with_urls(must_guide(guide_id, me), me)
 
 
-@app.patch("/api/guides/{guide_id}")
+@app.patch("/api/guides/{guide_id}", responses=returns(schemas.Guide, 400, 404))
 def patch_guide(guide_id: str, body: GuideIn, me: dict = Depends(auth)):
     g = must_guide(guide_id, me)
     checkpoint(guide_id, me, "Edited")
@@ -438,12 +563,13 @@ def patch_guide(guide_id: str, body: GuideIn, me: dict = Depends(auth)):
             raise HTTPException(400, "library is private or shared")
         if g["owner_id"] != me["id"] and not me.get("system"):
             raise HTTPException(403, "Only the person who made this guide can move it between libraries.")
+        draft_only_private(body.library, me)
         fields["library"] = body.library
     db.update_guide(guide_id, fields)
     return with_urls(must_guide(guide_id, me), me)
 
 
-@app.delete("/api/guides/{guide_id}")
+@app.delete("/api/guides/{guide_id}", responses=returns(schemas.Ok, 404))
 def delete_guide(guide_id: str, me: dict = Depends(auth)):
     """Moves the guide to the trash, where it can be restored for TRAILMARK_TRASH_DAYS days. Its link stops working."""
     g = must_guide(guide_id, me)
@@ -482,7 +608,7 @@ def _must_trashed(guide_id: str, me: dict) -> dict:
     return g
 
 
-@app.get("/api/trash")
+@app.get("/api/trash", responses=returns(schemas.Trash))
 def list_trash(me: dict = Depends(auth)):
     """Deleted guides you can bring back: your own, and shared ones if you are an admin."""
     out = [{**g, "expires_at": g["deleted_at"] + TRASH_DAYS * 86400, "is_mine": g["owner_id"] == me["id"]}
@@ -490,14 +616,14 @@ def list_trash(me: dict = Depends(auth)):
     return {"days": TRASH_DAYS, "guides": out}
 
 
-@app.post("/api/trash/{guide_id}/restore")
+@app.post("/api/trash/{guide_id}/restore", responses=returns(schemas.Guide, 404))
 def restore_guide(guide_id: str, me: dict = Depends(auth)):
     _must_trashed(guide_id, me)
     db.untrash_guide(guide_id)
     return with_urls(must_guide(guide_id, me), me)
 
 
-@app.delete("/api/trash/{guide_id}")
+@app.delete("/api/trash/{guide_id}", responses=returns(schemas.Ok, 404))
 def delete_for_good(guide_id: str, me: dict = Depends(auth)):
     """Removes the guide, its history and its pictures. This can't be undone."""
     _must_trashed(guide_id, me)
@@ -512,7 +638,7 @@ class LinkIn(BaseModel):
     replace: bool = False
 
 
-@app.put("/api/guides/{guide_id}/link")
+@app.put("/api/guides/{guide_id}/link", responses=returns(schemas.Guide, 404))
 def guide_link(guide_id: str, body: LinkIn, me: dict = Depends(auth)):
     """`{on: false}` stops the share link, embeds and downloads. `{replace: true}` makes a new link and stops the old one."""
     g = must_guide(guide_id, me)
@@ -528,7 +654,7 @@ class ReviewIn(BaseModel):
     days: int
 
 
-@app.put("/api/guides/{guide_id}/review")
+@app.put("/api/guides/{guide_id}/review", responses=returns(schemas.Guide, 400, 404))
 def set_review(guide_id: str, body: ReviewIn, me: dict = Depends(auth)):
     """Ask for the guide to be checked every `days` days. 0 turns the reminder off."""
     must_guide(guide_id, me)
@@ -538,7 +664,7 @@ def set_review(guide_id: str, body: ReviewIn, me: dict = Depends(auth)):
     return with_urls(must_guide(guide_id, me), me)
 
 
-@app.post("/api/guides/{guide_id}/reviewed")
+@app.post("/api/guides/{guide_id}/reviewed", responses=returns(schemas.Guide, 404))
 def mark_reviewed(guide_id: str, me: dict = Depends(auth)):
     """The guide is still correct: note who checked it and start the wait for the next check."""
     must_guide(guide_id, me)
@@ -546,7 +672,7 @@ def mark_reviewed(guide_id: str, me: dict = Depends(auth)):
     return with_urls(must_guide(guide_id, me), me)
 
 
-@app.post("/api/guides/{guide_id}/steps")
+@app.post("/api/guides/{guide_id}/steps", responses=returns(schemas.StepAdded, 400, 404))
 async def add_step(guide_id: str, event: str = Form(...), screenshot: UploadFile | None = File(default=None), me: dict = Depends(auth)):
     """Recorders post one raw event (+ screenshot). The server writes the step text."""
     must_guide(guide_id, me)
@@ -594,9 +720,12 @@ def _terms(guide_id: str) -> list[str]:
 
 
 async def _auto_boxes(guide_id: str, step: dict, raw: bytes) -> list[dict]:
+    return await asyncio.to_thread(_find_boxes, guide_id, step, raw)
+
+
+def _find_boxes(guide_id: str, step: dict, raw: bytes) -> list[dict]:
     from PIL import Image
-    img = Image.open(io.BytesIO(raw))
-    found = await asyncio.to_thread(privacy.find, img, _terms(guide_id))
+    found = privacy.find(Image.open(io.BytesIO(raw)), _terms(guide_id))
     keep = step.get("redactions") or []
     return keep + [{k: f[k] for k in ("x", "y", "w", "h")} for f in privacy.new_boxes(found, keep)]
 
@@ -649,7 +778,7 @@ def _clamp(b: Box) -> dict:
     return {"x": x, "y": y, "w": min(max(b.w, 0.0), 1.0 - x), "h": min(max(b.h, 0.0), 1.0 - y)}
 
 
-@app.patch("/api/steps/{step_id}")
+@app.patch("/api/steps/{step_id}", responses=returns(schemas.StepWithImage, 404))
 def patch_step(step_id: str, body: StepPatch, me: dict = Depends(auth)):
     s = must_step(step_id, me)
     checkpoint(s["guide_id"], me, "Edited")
@@ -671,22 +800,19 @@ def with_step_url(step: dict) -> dict:
     return step
 
 
-@app.put("/api/steps/{step_id}/screenshot")
+@app.put("/api/steps/{step_id}/screenshot", responses=returns(schemas.StepWithImage, 400, 404))
 async def replace_screenshot(step_id: str, screenshot: UploadFile = File(...), me: dict = Depends(auth)):
     """Swap in another picture (e.g. a cleaner one). The click highlight and blurred areas are dropped."""
     s = must_step(step_id, me)
     checkpoint(s["guide_id"], me, "Before replacing a picture", force=True)
     raw = await screenshot.read()
     try:
-        from PIL import Image
-        img = Image.open(io.BytesIO(raw)).convert("RGB")
+        picture, width, height = _to_jpeg(raw)
     except Exception:
         raise HTTPException(400, "That file isn't an image")
-    buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=88)
     step = db.update_step(step_id, {"has_shot": True, "redactions": [], "annotations": [], "clear_crop": True,
-                                    "clear_click": True, "vw": img.width, "vh": img.height})
-    images.save_upload(step, buf.getvalue())
+                                    "clear_click": True, "vw": width, "vh": height})
+    images.save_upload(step, picture)
     return with_step_url(step)
 
 
@@ -695,7 +821,7 @@ class ManualStep(BaseModel):
     after: str | None = None
 
 
-@app.post("/api/guides/{guide_id}/steps/manual")
+@app.post("/api/guides/{guide_id}/steps/manual", responses=returns(schemas.StepWithImage, 404))
 def add_manual_step(guide_id: str, body: ManualStep, me: dict = Depends(auth)):
     """A step you write yourself (no screenshot), optionally right after another step."""
     must_guide(guide_id, me)
@@ -703,7 +829,7 @@ def add_manual_step(guide_id: str, body: ManualStep, me: dict = Depends(auth)):
     return with_step_url(step)
 
 
-@app.delete("/api/steps/{step_id}")
+@app.delete("/api/steps/{step_id}", responses=returns(schemas.Ok, 404))
 def delete_step(step_id: str, me: dict = Depends(auth)):
     s = must_step(step_id, me)
     checkpoint(s["guide_id"], me, "Before deleting a step", force=True)
@@ -716,7 +842,7 @@ class Order(BaseModel):
     step_ids: list[str]
 
 
-@app.put("/api/guides/{guide_id}/order")
+@app.put("/api/guides/{guide_id}/order", responses=returns(schemas.Guide, 404))
 def reorder(guide_id: str, body: Order, me: dict = Depends(auth)):
     must_guide(guide_id, me)
     checkpoint(guide_id, me, "Reordered")
@@ -736,7 +862,7 @@ class Bulk(BaseModel):
     steps: list[BulkStep] = []
 
 
-@app.put("/api/guides/{guide_id}/bulk")
+@app.put("/api/guides/{guide_id}/bulk", responses=returns(schemas.Guide, 404))
 def bulk(guide_id: str, body: Bulk, me: dict = Depends(auth)):
     """Set title/summary and many step texts at once (used to apply or undo AI polish)."""
     g = must_guide(guide_id, me)
@@ -754,7 +880,7 @@ def bulk(guide_id: str, body: Bulk, me: dict = Depends(auth)):
 JOBS: dict[str, dict] = {}
 
 
-@app.get("/api/ai")
+@app.get("/api/ai", responses=returns(schemas.AI))
 def ai_info(me: dict = Depends(auth)):
     return ai.info()
 
@@ -766,7 +892,7 @@ def _job_view(job: dict) -> dict:
     return out
 
 
-@app.post("/api/guides/{guide_id}/polish")
+@app.post("/api/guides/{guide_id}/polish", responses=returns(schemas.Job, 400, 404))
 async def polish(guide_id: str, me: dict = Depends(auth)):
     g = must_guide(guide_id, me)
     if ai.PROVIDER == "none":
@@ -814,7 +940,7 @@ async def _run_polish(g: dict, job: dict):
         job["ended"] = time.time()
 
 
-@app.get("/api/jobs/{job_id}")
+@app.get("/api/jobs/{job_id}", responses=returns(schemas.Job, 404))
 def get_job(job_id: str, me: dict = Depends(auth)):
     job = JOBS.get(job_id)
     if not job:
@@ -825,7 +951,7 @@ def get_job(job_id: str, me: dict = Depends(auth)):
 
 # ---------- Racky (notes and doc sites) ----------
 
-@app.get("/api/integrations")
+@app.get("/api/integrations", responses=returns(schemas.Integrations))
 def integrations(me: dict = Depends(auth)):
     return {"racky": racky.info(), "ai": ai.info()}
 
@@ -834,7 +960,7 @@ class PublishIn(BaseModel):
     force: bool = False
 
 
-@app.post("/api/guides/{guide_id}/racky")
+@app.post("/api/guides/{guide_id}/racky", responses=returns(schemas.RackyState, 404, 409, 502))
 async def racky_publish(guide_id: str, body: PublishIn = PublishIn(), me: dict = Depends(auth)):
     must_guide(guide_id, me)
     try:
@@ -845,7 +971,7 @@ async def racky_publish(guide_id: str, body: PublishIn = PublishIn(), me: dict =
         raise HTTPException(502, str(e))
 
 
-@app.delete("/api/guides/{guide_id}/racky")
+@app.delete("/api/guides/{guide_id}/racky", responses=returns(schemas.Ok, 404))
 async def racky_unlink(guide_id: str, me: dict = Depends(auth)):
     must_guide(guide_id, me)
     await racky.unlink(guide_id)
@@ -854,24 +980,24 @@ async def racky_unlink(guide_id: str, me: dict = Depends(auth)):
 
 # ---------- Folders, views, version history ----------
 
-@app.get("/api/folders")
+@app.get("/api/folders", responses=returns(list[str]))
 def list_folders(me: dict = Depends(auth)):
     return db.folders(me["id"], see_all=bool(me.get("system")))
 
 
-@app.get("/api/guides/{guide_id}/stats")
+@app.get("/api/guides/{guide_id}/stats", responses=returns(schemas.Stats, 404))
 def guide_stats(guide_id: str, me: dict = Depends(auth)):
     must_guide(guide_id, me)
     return db.view_stats(guide_id)
 
 
-@app.get("/api/guides/{guide_id}/versions")
+@app.get("/api/guides/{guide_id}/versions", responses=returns(list[schemas.Version], 404))
 def guide_versions(guide_id: str, me: dict = Depends(auth)):
     must_guide(guide_id, me)
     return history.list_versions(guide_id)
 
 
-@app.post("/api/guides/{guide_id}/versions/{version_id}/restore")
+@app.post("/api/guides/{guide_id}/versions/{version_id}/restore", responses=returns(schemas.Guide, 404))
 def restore_version(guide_id: str, version_id: str, me: dict = Depends(auth)):
     must_guide(guide_id, me)
     if not history.restore(guide_id, version_id, me.get("id")):
@@ -890,13 +1016,13 @@ class CommentPatch(BaseModel):
     resolved: bool
 
 
-@app.get("/api/guides/{guide_id}/comments")
+@app.get("/api/guides/{guide_id}/comments", responses=returns(list[schemas.MyComment], 404))
 def list_comments(guide_id: str, me: dict = Depends(auth)):
     must_guide(guide_id, me)
     return [{**c, "is_mine": c["user_id"] == me["id"]} for c in db.list_comments(guide_id)]
 
 
-@app.post("/api/guides/{guide_id}/comments")
+@app.post("/api/guides/{guide_id}/comments", responses=returns(schemas.MyComment, 400, 404))
 def add_comment(guide_id: str, body: CommentIn, me: dict = Depends(auth)):
     g = must_guide(guide_id, me)
     text = body.body.strip()
@@ -916,7 +1042,7 @@ def _must_comment(comment_id: str, me: dict) -> dict:
     return c
 
 
-@app.patch("/api/comments/{comment_id}")
+@app.patch("/api/comments/{comment_id}", responses=returns(schemas.Comment, 404))
 def patch_comment(comment_id: str, body: CommentPatch, me: dict = Depends(auth)):
     """Anyone who can see the guide can resolve a comment (e.g. after fixing what it asks for)."""
     _must_comment(comment_id, me)
@@ -924,7 +1050,7 @@ def patch_comment(comment_id: str, body: CommentPatch, me: dict = Depends(auth))
     return db.get_comment(comment_id)
 
 
-@app.delete("/api/comments/{comment_id}")
+@app.delete("/api/comments/{comment_id}", responses=returns(schemas.Ok, 404))
 def delete_comment(comment_id: str, me: dict = Depends(auth)):
     c = _must_comment(comment_id, me)
     if c["user_id"] != me["id"] and not me.get("is_admin"):
@@ -935,7 +1061,7 @@ def delete_comment(comment_id: str, me: dict = Depends(auth)):
 
 # ---------- Find private information (OCR) ----------
 
-@app.post("/api/guides/{guide_id}/redact/suggest")
+@app.post("/api/guides/{guide_id}/redact/suggest", responses=returns(schemas.Suggestions, 400, 404))
 async def redact_suggest(guide_id: str, me: dict = Depends(auth)):
     """Look for emails, phone and ID numbers, IP addresses, typed values and colleagues' names in every
     screenshot. Returns boxes to blur per step; nothing changes until you accept them."""
@@ -956,7 +1082,7 @@ async def redact_suggest(guide_id: str, me: dict = Depends(auth)):
     return {"steps": out, "total": sum(len(x["boxes"]) for x in out)}
 
 
-@app.get("/api/privacy")
+@app.get("/api/privacy", responses=returns(schemas.Privacy))
 def privacy_info(me: dict = Depends(auth)):
     return {"ocr": privacy.available(), "auto": privacy.AUTO and privacy.available()}
 
@@ -967,7 +1093,7 @@ class TranslateIn(BaseModel):
     language: str
 
 
-@app.post("/api/guides/{guide_id}/translate")
+@app.post("/api/guides/{guide_id}/translate", responses=returns(schemas.Job, 400, 404))
 async def translate(guide_id: str, body: TranslateIn, me: dict = Depends(auth)):
     g = must_guide(guide_id, me)
     if g.get("source_id"):
@@ -1094,7 +1220,7 @@ def _clean_items(items: list[dict], me: dict, old: list[dict]) -> list[dict]:
     return out
 
 
-@app.get("/api/pages")
+@app.get("/api/pages", responses=returns(list[schemas.PageSummary]))
 def list_pages(me: dict = Depends(auth)):
     out = []
     for p in db.list_pages(me["id"], see_all=bool(me.get("system"))):
@@ -1102,7 +1228,7 @@ def list_pages(me: dict = Depends(auth)):
     return out
 
 
-@app.post("/api/pages")
+@app.post("/api/pages", responses=returns(schemas.Page))
 def create_page(body: PageIn, me: dict = Depends(auth)):
     p = db.create_page((body.title or "").strip() or "Untitled page", me["id"], body.library or "private")
     if body.items or body.description:
@@ -1111,12 +1237,12 @@ def create_page(body: PageIn, me: dict = Depends(auth)):
     return page_view(db.get_page(p["id"]), me)
 
 
-@app.get("/api/pages/{page_id}")
+@app.get("/api/pages/{page_id}", responses=returns(schemas.Page, 404))
 def get_page(page_id: str, me: dict = Depends(auth)):
     return page_view(must_page(page_id, me), me)
 
 
-@app.patch("/api/pages/{page_id}")
+@app.patch("/api/pages/{page_id}", responses=returns(schemas.Page, 400, 404))
 def patch_page(page_id: str, body: PageIn, me: dict = Depends(auth)):
     p = must_page(page_id, me)
     fields = {"title": (body.title or "").strip() or None, "description": body.description}
@@ -1132,7 +1258,7 @@ def patch_page(page_id: str, body: PageIn, me: dict = Depends(auth)):
     return page_view(db.get_page(page_id), me)
 
 
-@app.put("/api/pages/{page_id}/link")
+@app.put("/api/pages/{page_id}/link", responses=returns(schemas.Page, 404))
 def page_link(page_id: str, body: LinkIn, me: dict = Depends(auth)):
     """Turn a Page's link on or off, or replace it, as for guides."""
     if not page_view(must_page(page_id, me), me)["can_manage_link"]:
@@ -1141,7 +1267,7 @@ def page_link(page_id: str, body: LinkIn, me: dict = Depends(auth)):
     return page_view(db.get_page(page_id), me)
 
 
-@app.delete("/api/pages/{page_id}")
+@app.delete("/api/pages/{page_id}", responses=returns(schemas.Ok, 404))
 def delete_page(page_id: str, me: dict = Depends(auth)):
     p = page_view(must_page(page_id, me), me)
     if not p["can_delete"]:
@@ -1209,7 +1335,7 @@ def view(share_id: str, print: int = 0, embed: int = 0):
     web = any(str(s.get("url") or "").startswith(("http://", "https://")) for s in g["steps"])
     guide_me = GUIDE_ME.replace("{base}", base) if web else ""  # only guides recorded in a browser can be replayed
     return render_guide(g, src, guide_me + ACTIONS.format(base=base),
-                        auto_print=bool(print), languages_html=_languages(g))
+                        auto_print=bool(print), languages_html=_languages(g), markdown_url=f"{base}/guide.md")
 
 
 @app.get("/g/{share_id}/guide.json")
@@ -1226,6 +1352,21 @@ def view_json(share_id: str):
                       "image_url": f"{base}/img/{s['id']}.jpg" if _img_file(s) else None})
     return {"title": g["title"], "description": g["description"], "start_url": g["start_url"],
             "share_url": base, "steps": steps}
+
+
+def guide_markdown(g: dict, site: str) -> str:
+    """The guide as Markdown with full image links. Only what the share page shows: no page addresses, recorded
+    labels or notes about blurred areas. With the share link off, only signed-in callers get here, and the images use
+    signed addresses."""
+    src = lambda s: f"/g/{g['share_id']}/img/{s['id']}.jpg" if g["link_on"] else step_image_url(s["id"])  # noqa: E731
+    return render_markdown(g, lambda s: site + src(s) if _img_file(s) else None)
+
+
+@app.get("/g/{share_id}/guide.md", response_class=PlainTextResponse)
+def view_markdown(share_id: str, request: Request):
+    """The guide as plain Markdown, for AI assistants and scripts. Anyone with the link can read it."""
+    return PlainTextResponse(guide_markdown(_public(share_id), site_url(request)),
+                             media_type="text/markdown; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/g/{share_id}/img/{step_id}.jpg")
@@ -1353,7 +1494,7 @@ def _local_download(name: str) -> Path | None:
     return f if f.is_file() else None
 
 
-@app.get("/api/downloads")
+@app.get("/api/downloads", responses=returns(schemas.Downloads))
 def downloads(me: dict = Depends(auth)):
     """Where to get the recorders, for the "Get the recorder" page."""
     ext = _extension_dir()
@@ -1393,6 +1534,13 @@ def download_extension():
     name = f"trailmark-extension-{version}.zip" if version else "trailmark-extension.zip"
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ---------- AI assistants (MCP) ----------
+
+mcp_endpoint = mcp_server.Endpoint(must_guide=must_guide, make_guide=make_guide, new_guide=NewGuide,
+                                   markdown=guide_markdown, site_url=site_url)
+app.router.add_route("/mcp", mcp_endpoint, include_in_schema=False)
 
 
 # ---------- Editor app ----------

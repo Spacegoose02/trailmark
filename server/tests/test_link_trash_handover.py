@@ -240,3 +240,43 @@ def test_check_again_reminders(env):  # noqa: F811
     r = c.put(f"{url}/review", json={"days": 0}, headers=sam).json()
     assert r["review_due"] is None
     assert c.post(f"/api/guides/{other['id']}/reviewed", headers=sam).json()["review_due"] is None
+
+
+# ---------- With API keys and AI assistants ----------
+
+def test_keys_cannot_delete_for_good(env):  # noqa: F811
+    c = env[0]
+    _, sam, _ = people(c)
+    g = guide(c, "VPN", sam)
+    key = hdr(c.post("/api/keys", json={"name": "k", "access": "write"}, headers=sam).json()["key"])
+    assert c.delete(f"/api/guides/{g['id']}", headers=key).status_code == 200
+    assert c.delete(f"/api/trash/{g['id']}", headers=key).status_code == 403
+    assert c.post(f"/api/trash/{g['id']}/restore", headers=key).status_code == 200
+
+
+def test_markdown_with_the_link_off(env):  # noqa: F811
+    c, main, db = env
+    _, sam, _ = people(c)
+    g = guide(c, "VPN", sam)
+    step(c, g["id"], headers=sam)
+    link = path(g["share_url"])
+    assert f"{link}/img/" in c.get(f"{link}/guide.md").text
+    c.put(f"/api/guides/{g['id']}/link", json={"on": False}, headers=sam)
+    assert c.get(f"{link}/guide.md").status_code == 404
+    md = main.guide_markdown(db.get_guide(g["id"]), "http://guides.test")  # what an assistant reads over MCP
+    url = md.split("](http://guides.test")[1].split(")")[0]
+    assert link not in md and c.get(url).status_code == 200
+
+
+def test_new_responses_match_the_spec(env):  # noqa: F811
+    c, main, _ = env
+    admin, sam, kim = people(c)
+    g = guide(c, "VPN", sam)
+    c.delete(f"/api/guides/{g['id']}", headers=sam)
+    trash = c.get("/api/trash", headers=sam).json()
+    main.schemas.Trash.model_validate(trash)
+    assert set(trash["guides"][0]) == set(main.schemas.TrashedGuide.model_fields)
+    url = f"/api/admin/users/{uid(c, sam)}"
+    kim_id = uid(c, kim)
+    c.patch(url, json={"disabled": True}, headers=admin)
+    main.schemas.HandedOver.model_validate(c.post(f"{url}/handover", json={"to": kim_id}, headers=admin).json())

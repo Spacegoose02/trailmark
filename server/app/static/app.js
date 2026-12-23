@@ -37,6 +37,16 @@ function toast(msg, action) {
   toastTimer = setTimeout(() => (t.hidden = true), action ? 12000 : 3500);
 }
 
+// Browsers only offer navigator.clipboard on https and localhost, and many Trailmark servers run on plain http.
+async function copyText(text) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const box = h('textarea', { value: text, style: 'position:fixed;opacity:0' });
+  document.body.append(box); box.select();
+  const ok = document.execCommand('copy');
+  box.remove();
+  if (!ok) { toast('Copying failed. Select the text and copy it yourself.'); throw new Error('copy failed'); }
+}
+
 const debounce = (fn, ms = 500) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const fmtDate = (ts) => new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 const fmtWhen = (ts) => (ts ? new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'never');
@@ -222,7 +232,7 @@ function shareBox(item, path, what, onChange) {
       manage ? h('button', { title: 'Turn on with a new link. The old one stays dead.', onclick: () => change({ replace: true }, 'New link ready to copy.') }, 'New link') : null);
   }
   return h('div', { class: 'share' }, h('code', {}, url),
-    h('button', { onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copied')) }, 'Copy link'),
+    h('button', { onclick: () => copyText(url).then(() => toast('Link copied')) }, 'Copy link'),
     manage ? h('button', { title: 'Nobody can open the link until you turn it on again', onclick: () => change({ on: false },
       `Link turned off. Only people who can see this ${what} in Trailmark can open it.`) }, 'Turn off') : null,
     manage ? h('button', { title: 'Make a new link and stop the old one', onclick: () => {
@@ -230,16 +240,69 @@ function shareBox(item, path, what, onChange) {
     } }, 'New link') : null);
 }
 
-// ---------- Account: password and signed-in devices ----------
+// ---------- Account: password, signed-in devices and API keys ----------
+
+const ACCESS = {
+  read: ['Read only', 'Search and read the guides you can see'],
+  draft: ['Read and write drafts', 'Also make guides in My guides, and change the ones there'],
+  write: ['Read and edit everything you can', 'Also change shared guides, share, publish and delete'],
+};
+
+function keysPanel(server) {
+  const list = h('ul', { class: 'devices' });
+  const made = h('div', { class: 'invite-link new-key', hidden: true });
+  const load = async () => {
+    const keys = await api('/api/keys');
+    list.replaceChildren(...keys.map((k) => h('li', {},
+      h('div', {}, h('strong', {}, k.name), ' ', h('span', { class: 'tag' }, ACCESS[k.access][0]),
+        h('div', { class: 'muted' }, `Ends in ${k.hint} · last used ${fmtWhen(k.last_used_at)} · `
+          + (k.expired ? 'expired' : k.expires_at ? `expires ${fmtDate(k.expires_at)}` : 'never expires'))),
+      h('button', { class: 'danger', onclick: async () => {
+        if (!confirm(`Revoke "${k.name}"? Anything using it stops working right away.`)) return;
+        try { await api(`/api/keys/${k.id}`, { method: 'DELETE' }); made.hidden = true; await load(); toast(`Revoked ${k.name}`); }
+        catch (x) { toast(x.message); }
+      } }, 'Revoke'))));
+  };
+  const copyRow = (label, text) => h('div', { class: 'copy-row' }, h('span', { class: 'muted small' }, label), h('code', {}, text),
+    h('button', { type: 'button', onclick: () => copyText(text).then(() => toast('Copied')) }, 'Copy'));
+  const name = h('input', { required: true, maxlength: 80, placeholder: 'e.g. Claude on my laptop' });
+  const access = h('select', {}, Object.entries(ACCESS).map(([v, [label]]) => h('option', { value: v }, label)));
+  const hint = h('small', { class: 'muted' }, ACCESS.read[1]);
+  access.addEventListener('change', () => { hint.textContent = ACCESS[access.value][1]; });
+  const expires = h('select', {}, [['30', '30 days'], ['90', '90 days'], ['365', '1 year'], ['', 'Never']].map(([v, l]) =>
+    h('option', { value: v, selected: v === '90' }, l)));
+  const box = errBox();
+  const form = h('form', { onsubmit: async (e) => {
+    e.preventDefault(); box.hidden = true;
+    try {
+      const k = await api('/api/keys', { method: 'POST',
+        body: { name: name.value, access: access.value, expires_in_days: expires.value ? Number(expires.value) : null } });
+      made.replaceChildren(
+        h('div', {}, h('strong', {}, `Copy "${k.name}" now`), h('div', { class: 'muted' }, 'You won\u2019t be able to see this key again.')),
+        copyRow('API key', k.key),
+        copyRow('Connect Claude Code', `claude mcp add --transport http trailmark ${server}/mcp --header "Authorization: Bearer ${k.key}"`));
+      made.hidden = false; name.value = '';
+      await load();
+    } catch (x) { showErr(box, x); }
+  } },
+    h('div', { class: 'row-key' }, field('Name', name), h('label', { class: 'field' }, h('span', {}, 'Access'), access, hint),
+      field('Expires', expires), h('button', { class: 'primary', type: 'submit' }, 'Make key')), box);
+  const panel = h('div', { class: 'panel', id: 'api-keys' }, h('h2', {}, 'API keys and AI assistants'),
+    h('p', { class: 'muted' }, 'Let an AI assistant or a script use your guides without your password. AI assistants connect to ',
+      h('code', {}, `${server}/mcp`), '.'),
+    form, made, list);
+  load().catch((x) => showErr(box, x));
+  return panel;
+}
 
 async function showAccount() {
-  const info = await api('/api/me');
+  const [info, d] = await Promise.all([api('/api/me'), api('/api/downloads')]);
   const devList = h('ul', { class: 'devices' });
-  const renderDevices = (devs) => devList.replaceChildren(...devs.map((d) => h('li', {},
-    h('div', {}, h('strong', {}, d.name), h('div', { class: 'muted' }, `Signed in ${fmtWhen(d.created_at)} · last used ${fmtWhen(d.last_used_at)}`)),
+  const renderDevices = (devs) => devList.replaceChildren(...devs.map((dev) => h('li', {},
+    h('div', {}, h('strong', {}, dev.name), h('div', { class: 'muted' }, `Signed in ${fmtWhen(dev.created_at)} · last used ${fmtWhen(dev.last_used_at)}`)),
     h('button', { class: 'danger', onclick: async () => {
-      await api(`/api/me/devices/${d.id}`, { method: 'DELETE' });
-      renderDevices((await api('/api/me')).devices); toast(`Signed out ${d.name}`);
+      await api(`/api/me/devices/${dev.id}`, { method: 'DELETE' });
+      renderDevices((await api('/api/me')).devices); toast(`Signed out ${dev.name}`);
     } }, 'Sign out'))));
   renderDevices(info.devices);
   const cur = h('input', { type: 'password', autocomplete: 'current-password', required: true });
@@ -258,7 +321,8 @@ async function showAccount() {
       h('div', { class: 'panel' }, h('h2', {}, 'Signed-in devices'),
         h('p', { class: 'muted' }, 'Every browser, Windows app and extension you sign in from gets its own key. Sign out one you no longer use.'), devList,
         h('p', { class: 'muted small' }, 'Recording on another computer? ', h('a', { href: '#/download' }, 'Get the Windows app or browser extension'), '.')),
-      pwForm));
+      pwForm),
+    info.system ? null : keysPanel(d.server_url || location.origin));
 }
 
 // ---------- Get the recorder: Windows app and browser extension downloads ----------
@@ -318,7 +382,7 @@ async function showAdmin() {
     linkBox.hidden = false;
     linkBox.replaceChildren(h('div', {}, h('strong', {}, `Send this link to ${who}`),
       h('div', { class: 'muted' }, 'It works once and expires in 7 days. They choose their own password.')),
-      h('code', {}, url), h('button', { onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copied')) }, 'Copy link'));
+      h('code', {}, url), h('button', { onclick: () => copyText(url).then(() => toast('Link copied')) }, 'Copy link'));
   };
 
   const uname = h('input', { required: true, placeholder: 'jsmith', autocomplete: 'off' });
@@ -818,9 +882,12 @@ async function showGuide(id) {
       h('button', { onclick: showHistory }, '🕘 History'),
       h('select', { class: 'export', onchange: (e) => {
         const v = e.target.value; e.target.value = '';
-        if (v === 'pdf') window.open(g.downloads.pdf, '_blank'); else if (v) location.href = g.downloads[v];
+        if (v === 'pdf') window.open(g.downloads.pdf, '_blank');
+        else if (v === 'md-link') { if (!g.link_on) toast('Turn the share link on first.'); else copyText(absolute(g.markdown_url)).then(() => toast('Markdown link copied. Paste it into an AI assistant or a script.')); }
+        else if (v) location.href = g.downloads[v];
       } }, h('option', { value: '' }, 'Download…'), h('option', { value: 'pdf' }, 'PDF'), h('option', { value: 'export.docx' }, 'Word (.docx)'),
-        h('option', { value: 'export.html' }, 'HTML'), h('option', { value: 'export.md.zip' }, 'Markdown')),
+        h('option', { value: 'export.html' }, 'HTML'), h('option', { value: 'export.md.zip' }, 'Markdown (.zip)'),
+        h('option', { value: 'md-link' }, 'Copy Markdown link')),
       g.source || ai.provider === 'none' ? null : h('button', { onclick: () => { translateBox.hidden = !translateBox.hidden; langIn.focus(); } }, '🌐 Translate'),
       translateBox),
     guideComments, historyBox,
