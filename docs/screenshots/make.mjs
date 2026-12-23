@@ -408,6 +408,12 @@ try {
   await web.getByText('Signed-in devices').waitFor();
   await sleep(500);
   await shot(web, 'account');
+  const keys = web.locator('#api-keys');
+  await keys.locator('input').fill('Claude on my laptop');
+  await keys.locator('select').first().selectOption('draft');
+  await keys.getByRole('button', { name: 'Make key' }).click();
+  await keys.locator('.new-key').waitFor({ state: 'visible' });
+  await shot(keys, 'api-keys');
 
   console.log('done');
 } finally {

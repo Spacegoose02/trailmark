@@ -2,6 +2,22 @@
 
 What was built, why, and what broke along the way. Newest first.
 
+## 2026-12-23: AI assistants
+
+**MCP server.** `/mcp` lets assistants search, read and draft guides. It uses the official Python SDK, because the
+protocol changed a lot in its 2026-07-28 version (no handshake or sessions) and the SDK answers both old and new
+clients. It runs inside the server without sessions. Tested with the SDK's client in both modes and with Claude Code.
+
+**API keys.** Until now a script needed someone's login or the server key. Keys belong to a person and have one of three
+access levels, checked in one place (`api_keys.check`) before any endpoint runs. Read and draft keys are refused by
+default, so a new endpoint is closed to them unless it's opened on purpose. Keys never carry admin rights.
+
+**Smaller API work.** `POST /api/guides` takes all the steps at once, `/g/<id>/guide.md` is a guide as Markdown, and the
+API spec now describes sign-in and responses. The response models only document: FastAPI doesn't filter through them, and
+a test compares them with real answers.
+
+**Left out.** OAuth, which connectors on claude.ai need. It would also take a server they can reach from the internet.
+
 ## 2026-12-17: a real Windows installer
 
 Windows kept deleting `Trailmark.exe`. There are two likely causes. One: the exe was a PyInstaller one-file

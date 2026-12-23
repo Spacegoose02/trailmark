@@ -74,13 +74,14 @@ GUIDE_ME = """<button class="guide-me" id="tm-guide-me" hidden title="Opens the 
 
 
 def render_guide(guide: dict, img_src, actions_html: str = "", auto_print: bool = False, embed: bool = False,
-                 full_url: str = "", languages_html: str = "") -> str:
+                 full_url: str = "", languages_html: str = "", markdown_url: str = "") -> str:
     """img_src(step) -> URL/data URI or None."""
     n = len(guide["steps"])
     date = time.strftime("%B %-d, %Y", time.localtime(guide["updated_at"]))
     summary = f'<p class="summary">{inline_md(guide["description"])}</p>' if guide.get("description") else ""
     script = "<script>window.addEventListener('load',()=>setTimeout(()=>print(),300))</script>" if auto_print else ""
     lang = f' lang="{html.escape(guide["language_code"])}"' if guide.get("language_code") else ' lang="en"'
+    alternate = f'\n<link rel="alternate" type="text/markdown" href="{html.escape(markdown_url)}">' if markdown_url else ""
     if embed:
         return f"""<!DOCTYPE html>
 <html{lang}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -91,7 +92,7 @@ def render_guide(guide: dict, img_src, actions_html: str = "", auto_print: bool 
 {_steps_html(guide, img_src)}</main>{EMBED_JS}</body></html>"""
     return f"""<!DOCTYPE html>
 <html{lang}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(guide["title"])}</title><style>{CSS}</style></head>
+<title>{html.escape(guide["title"])}</title>{alternate}<style>{CSS}</style></head>
 <body><main class="wrap">
 <div class="brand">How-to guide</div>
 <h1>{html.escape(guide["title"])}</h1>{summary}
