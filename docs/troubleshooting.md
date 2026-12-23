@@ -50,6 +50,8 @@ never wait for it.
 **I deleted the wrong step.** Press **Undo** in the message that appears, or open **🕘 History** and **Restore** an
 earlier version. Deleted steps come back with their screenshots.
 
+**I deleted a whole guide.** Open **🗑 Trash** on the guide list and **Restore** it. Guides stay there for 30 days.
+
 ## Guide me
 
 **There's no ▶ Guide me button on the share page.** The reader needs the Trailmark extension in Chrome or Edge (no

@@ -133,7 +133,8 @@ async function showList() {
     const q = new URLSearchParams(); if (l !== 'all') q.set('lib', l); if (t) q.set('team', t); if (f) q.set('folder', f); if (query) q.set('q', query);
     location.hash = `#/${q.toString() ? '?' + q : ''}`;
   };
-  const [teams, folders] = await Promise.all([api('/api/teams'), api('/api/folders').catch(() => [])]);
+  const [teams, folders, toCheck] = await Promise.all([api('/api/teams'), api('/api/folders').catch(() => []),
+    api('/api/guides?check_due=true').catch(() => [])]);
 
   const tab = (key, label) => h('button', { class: `tab${lib === key ? ' on' : ''}`, onclick: () => go(key, team) }, label);
   const teamSel = h('select', { onchange: (e) => go(lib, e.target.value) }, h('option', { value: '' }, 'All teams'),
@@ -145,7 +146,7 @@ async function showList() {
     oninput: debounce((e) => { query = e.target.value.trim(); load(); }, 250) });
 
   async function load() {
-    const q = new URLSearchParams(); if (lib !== 'all') q.set('library', lib); if (team) q.set('team', team);
+    const q = new URLSearchParams(); if (lib === 'check') q.set('check_due', 'true'); else if (lib !== 'all') q.set('library', lib); if (team) q.set('team', team);
     if (folder) q.set('folder', folder); if (query) q.set('q', query);
     const guides = await api(`/api/guides?${q}`);
     const grid = h('div', { class: 'grid' }, guides.map((g) => h('div', { class: 'gcard', onclick: () => (location.hash = `#/guide/${g.id}`) },
@@ -158,8 +159,10 @@ async function showList() {
         h('div', { class: 'meta' }, g.owner_name ? h('span', {}, g.is_mine ? 'You' : g.owner_name) : null,
           g.folder ? h('span', { class: 'tag folder' }, `📁 ${g.folder}`) : null,
           g.language ? h('span', { class: 'tag' }, g.language) : null,
-          g.team ? h('span', { class: 'tag' }, g.team) : null)))));
+          g.team ? h('span', { class: 'tag' }, g.team) : null,
+          g.check_due ? h('span', { class: 'tag amber' }, '⏰ Check due') : null)))));
     const emptyText = query ? `Nothing matches "${query}". Try fewer or shorter words.`
+      : lib === 'check' ? 'Every guide with a "check again" reminder is up to date.'
       : lib === 'private' ? 'Nothing in your library yet. New recordings land here until you move them to Shared.'
       : lib === 'shared' ? 'Nothing shared yet. Open one of your guides and switch it to Shared so the whole IT team can use it.'
       : 'Start a recording, click through the task, then stop. Each click becomes a step with a screenshot.';
@@ -171,10 +174,60 @@ async function showList() {
     h('p', { class: 'muted' }, 'Record a task with the Trailmark Windows app or browser extension, and it shows up here.'),
     search,
     h('div', { class: 'tabs' }, tab('all', 'Everything'), tab('private', 'My guides'), tab('shared', 'Shared with everyone'),
-      h('span', { class: 'spacer' }), folders.length ? folderSel : null, teams.length ? teamSel : null),
+      toCheck.length || lib === 'check' ? tab('check', `⏰ To check (${toCheck.length})`) : null,
+      h('span', { class: 'spacer' }), folders.length ? folderSel : null, teams.length ? teamSel : null,
+      h('a', { class: 'button', href: '#/trash' }, '🗑 Trash')),
     results);
   await load();
   if (query) search.focus();
+}
+
+// ---------- Trash: deleted guides, until they are restored or removed for good ----------
+
+async function showTrash() {
+  const { days, guides } = await api('/api/trash');
+  view.replaceChildren(
+    h('div', { class: 'crumbs' }, h('a', { href: '#/', class: 'muted', style: 'text-decoration:none' }, '← All guides')),
+    h('h1', {}, 'Trash'),
+    h('p', { class: 'muted' }, `Deleted guides stay here for ${days} days, then they are removed for good. Their share links don't work while they are here.`
+      + (me.is_admin ? ' As an admin you also see deleted shared guides.' : '')),
+    guides.length ? h('div', { class: 'panel' }, h('ul', { class: 'versions' }, guides.map((g) => h('li', {},
+      h('div', {}, h('strong', {}, g.title),
+        h('div', { class: 'muted small' }, [`${g.step_count} step${g.step_count === 1 ? '' : 's'}`,
+          g.is_mine ? null : `made by ${g.owner_name || 'someone'}`,
+          `deleted ${fmtWhen(g.deleted_at)}${g.deleted_by_name ? ' by ' + g.deleted_by_name : ''}`,
+          `removed for good ${fmtDate(g.expires_at)}`].filter(Boolean).join(' · '))),
+      h('div', { class: 'trash-actions' },
+        h('button', { onclick: async () => {
+          try { await api(`/api/trash/${g.id}/restore`, { method: 'POST' }); } catch (x) { return toast(x.message); }
+          await showTrash();
+          toast('Guide restored.', { label: 'Open it', run: () => { location.hash = `#/guide/${g.id}`; } });
+        } }, 'Restore'),
+        h('button', { class: 'danger', onclick: async () => {
+          if (!confirm(`Delete "${g.title}" and all its screenshots for good? This can't be undone.`)) return;
+          try { await api(`/api/trash/${g.id}`, { method: 'DELETE' }); } catch (x) { return toast(x.message); }
+          await showTrash(); toast('Deleted for good.');
+        } }, 'Delete for good')))))) : h('div', { class: 'empty' }, h('h3', {}, 'The trash is empty')));
+}
+
+// ---------- Share link: copy, turn off, turn on, replace (guides and pages) ----------
+
+function shareBox(item, path, what, onChange) {
+  const change = async (body, msg) => { try { onChange(await api(`${path}/link`, { method: 'PUT', body })); toast(msg); } catch (x) { toast(x.message); } };
+  const url = absolute(item.share_url);
+  const manage = item.can_manage_link;
+  if (!item.link_on) {
+    return h('div', { class: 'share off' }, h('span', { class: 'muted' }, '🔗 Link is off'),
+      manage ? h('button', { title: 'The same link works again', onclick: () => change({ on: true }, 'The link works again.') }, 'Turn on') : null,
+      manage ? h('button', { title: 'Turn on with a new link. The old one stays dead.', onclick: () => change({ replace: true }, 'New link ready to copy.') }, 'New link') : null);
+  }
+  return h('div', { class: 'share' }, h('code', {}, url),
+    h('button', { onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copied')) }, 'Copy link'),
+    manage ? h('button', { title: 'Nobody can open the link until you turn it on again', onclick: () => change({ on: false },
+      `Link turned off. Only people who can see this ${what} in Trailmark can open it.`) }, 'Turn off') : null,
+    manage ? h('button', { title: 'Make a new link and stop the old one', onclick: () => {
+      if (confirm(`Make a new link? The old one stops working for good, everywhere it was sent${what === 'guide' ? ' or embedded' : ''}.`)) change({ replace: true }, 'New link ready to copy. The old one no longer works.');
+    } }, 'New link') : null);
 }
 
 // ---------- Account: password and signed-in devices ----------
@@ -283,6 +336,30 @@ async function showAdmin() {
     h('div', { class: 'row4' }, field('Username', uname), field('Name', dname), field('Team', team),
       h('label', { class: 'check' }, isAdmin, 'Admin')), box, h('button', { class: 'primary', type: 'submit' }, 'Create invite link'), teamList);
 
+  // Someone who left: give everything they own to a colleague. Only possible once they are disabled.
+  const handBox = h('div', { class: 'panel', hidden: true });
+  async function showHandover(u) {
+    let n;
+    try { n = await api(`/api/admin/users/${u.id}/handover`); } catch (x) { return toast(x.message); }
+    const parts = [[n.private, 'private guide'], [n.shared, 'shared guide'], [n.pages, 'Page'], [n.trash, 'guide']].map(([k, w], i) =>
+      (k ? `${k} ${w}${k === 1 ? '' : 's'}${i === 3 ? ' in the trash' : ''}` : null)).filter(Boolean);
+    const to = h('select', {}, h('option', { value: '' }, 'Choose someone…'),
+      users.filter((x) => !x.disabled && x.id !== u.id).map((x) => h('option', { value: x.id }, `${x.display_name} (${x.username})`)));
+    const go = h('button', { class: 'primary', onclick: async () => {
+      const who = users.find((x) => x.id === to.value);
+      if (!who) return toast('Choose who gets them first.');
+      if (!confirm(`Give everything ${u.display_name} owns to ${who.display_name}? This can't be undone in one go.`)) return;
+      try { await api(`/api/admin/users/${u.id}/handover`, { method: 'POST', body: { to: who.id } }); } catch (x) { return toast(x.message); }
+      handBox.hidden = true; toast(`${who.display_name} now owns ${u.display_name}'s guides.`);
+    } }, 'Hand over');
+    handBox.replaceChildren(h('h2', {}, `Hand over ${u.display_name}'s guides`),
+      parts.length ? h('p', { class: 'muted' }, `${u.display_name} owns ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')}. The new owner gets all of it. Private guides stay private, but to the new owner.`)
+        : h('p', { class: 'muted' }, `${u.display_name} doesn't own any guides or Pages.`),
+      h('div', { class: 'hand-row' }, parts.length ? to : null, parts.length ? go : null,
+        h('button', { onclick: () => { handBox.hidden = true; } }, parts.length ? 'Cancel' : 'Close')));
+    handBox.hidden = false; handBox.scrollIntoView({ block: 'center' });
+  }
+
   const row = (u) => {
     const patch = async (body) => { try { await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body }); toast('Saved'); } catch (x) { toast(x.message); showAdmin(); } };
     const teamIn = h('input', { list: 'teams', value: u.team, onchange: (e) => patch({ team: e.target.value }) });
@@ -297,6 +374,7 @@ async function showAdmin() {
         h('button', { title: 'A new sign-up link. Use it if someone forgot their password. Signs them out everywhere.', onclick: async () => {
           const r = await api(`/api/admin/users/${u.id}/invite`, { method: 'POST' }); showLinkAgain(u.display_name, r.invite_url);
         } }, u.invite_pending ? 'New invite link' : 'Reset password'),
+        u.disabled ? h('button', { title: 'Give their guides and Pages to a colleague', onclick: () => showHandover(u) }, 'Hand over guides') : null,
         u.id === me.id ? null : h('button', { class: u.disabled ? '' : 'danger', onclick: async () => { await patch({ disabled: !u.disabled }); showAdmin(); } },
           u.disabled ? 'Enable' : 'Disable')));
   };
@@ -304,7 +382,7 @@ async function showAdmin() {
     h('h1', {}, 'People'),
     h('p', { class: 'muted' }, 'Everyone gets a private library and can share guides with the whole team. Teams are just labels for filtering. ',
       'Once they\u2019ve signed in, they can install a recorder from ', h('a', { href: '#/download' }, 'Get the recorder'), '.'),
-    add, linkBox,
+    add, linkBox, handBox,
     h('table', { class: 'users' }, h('thead', {}, h('tr', {}, ['Person', 'Team', 'Status', 'Role', ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, users.map(row))));
   function showLinkAgain(who, url) { showLink(who, url); linkBox.scrollIntoView({ block: 'center' }); }
@@ -387,7 +465,6 @@ async function showGuide(id) {
       } }, 'Unlink') : null);
   }
 
-  const copyLink = () => navigator.clipboard.writeText(absolute(g.share_url)).then(() => toast('Link copied'));
   const copyEmbed = () => navigator.clipboard.writeText(
     `<iframe src="${absolute(g.embed_url)}" title="${g.title.replace(/"/g, '&quot;')}" width="100%" height="640" style="border:1px solid #e6e8ef;border-radius:12px" loading="lazy"></iframe>`)
     .then(() => toast('Embed code copied. Paste it into SharePoint, Confluence, Notion or any page that takes HTML.'));
@@ -661,13 +738,45 @@ async function showGuide(id) {
     return card;
   }
 
+  // The share link and everything that needs it. Downloads use their own addresses, so they work with the link off.
+  const shareRow = h('span', { class: 'share-row' });
+  function renderShare() {
+    shareRow.replaceChildren(shareBox(g, `/api/guides/${id}`, 'guide', (x) => { g = { ...x, steps: g.steps }; renderShare(); }),
+      h('button', { onclick: () => window.open(g.link_on ? g.share_url : g.downloads.view, '_blank') }, 'View'),
+      ...(g.link_on ? [h('button', { onclick: copyEmbed, title: 'Copy HTML to put this guide inside a wiki or intranet page' }, 'Embed')] : []));
+  }
+
+  // "Check this guide again": how often, and a banner once the date has passed.
+  const checkBanner = h('div', { class: 'check-due' });
+  const CHECK_EVERY = [[0, 'Never'], [30, 'Every month'], [90, 'Every 3 months'], [180, 'Every 6 months'], [365, 'Every year']];
+  const checkSel = h('select', { title: 'Remind people to check that this guide is still right', onchange: async (e) => {
+    try { setCheck(await api(`/api/guides/${id}/review`, { method: 'PUT', body: { days: Number(e.target.value) } })); } catch (x) { setCheck(g); return toast(x.message); }
+    toast(g.review_days ? `Trailmark will ask for a check on ${fmtDate(g.review_due)}.` : 'Reminder turned off.');
+  } });
+  function setCheck(x) {
+    g = { ...x, steps: g.steps };
+    const every = CHECK_EVERY.some(([d]) => d === g.review_days) ? CHECK_EVERY : [...CHECK_EVERY, [g.review_days, `Every ${g.review_days} days`]];
+    checkSel.replaceChildren(...every.map(([d, label]) => h('option', { value: d, selected: d === g.review_days }, label)));
+    checkBanner.hidden = !g.check_due;
+    checkBanner.replaceChildren(h('span', {}, '⏰ ', h('strong', {}, 'Is this guide still right? '),
+      g.reviewed_at ? `Last checked ${fmtDate(g.reviewed_at)}${g.reviewed_by ? ' by ' + g.reviewed_by : ''}.` : 'It hasn\u2019t been checked since the reminder was set.',
+      ' Fix anything that changed, then mark it as checked.'),
+      h('button', { class: 'primary', onclick: async () => {
+        try { setCheck(await api(`/api/guides/${id}/reviewed`, { method: 'POST' })); } catch (x) { return toast(x.message); }
+        toast(`Checked. Next check ${fmtDate(g.review_due)}.`);
+      } }, 'Mark as checked'));
+  }
+
   // Where the guide lives: the author's private library or the shared one. Teams are labels for filtering.
   function libraryRow() {
     const mine = g.is_mine || me.system;
     const lib = h('select', { disabled: !mine, title: mine ? '' : 'Only the person who made this guide can move it',
       onchange: async (e) => {
         try { g = await api(`/api/guides/${id}`, { method: 'PATCH', body: { library: e.target.value } });
-          toast(g.library === 'shared' ? 'Shared with everyone' : 'Moved to your private library'); }
+          if (g.library === 'private' && g.link_on) toast('Moved to your private library. Anyone with the share link can still open it.', { label: 'Turn off link', run: async () => {
+            const x = await api(`/api/guides/${id}/link`, { method: 'PUT', body: { on: false } }); g = { ...x, steps: g.steps }; renderShare(); toast('Link turned off.');
+          } });
+          else toast(g.library === 'shared' ? 'Shared with everyone' : 'Moved to your private library'); }
         catch (x) { toast(x.message); e.target.value = g.library; }
       } },
       h('option', { value: 'private', selected: g.library === 'private' }, '🔒 Only me'),
@@ -682,30 +791,34 @@ async function showGuide(id) {
     const fl = h('datalist', { id: 'guide-folders' });
     api('/api/folders').then((fs) => fl.replaceChildren(...fs.map((f) => h('option', { value: f }))));
     return h('div', { class: 'libline' }, lib, h('span', { class: 'muted' }, '📁'), folder, fl, h('span', { class: 'muted' }, 'Team'), team, dl,
+      h('span', { class: 'muted' }, '⏰ Check again'), checkSel,
       stats ? h('span', { class: 'muted', title: 'Opens of the share link, embeds and Pages' }, `👁 ${stats.total} view${stats.total === 1 ? '' : 's'}${stats.total ? `, ${stats.last_30_days} in 30 days` : ''}`) : null,
-      g.owner ? h('span', { class: 'muted' }, `Recorded by ${g.is_mine ? 'you' : g.owner.display_name}`) : null);
+      g.owner ? h('span', { class: 'muted' }, g.recorded_by
+        ? `Recorded by ${g.recorded_by}, now owned by ${g.is_mine ? 'you' : g.owner.display_name}`
+        : `Recorded by ${g.is_mine ? 'you' : g.owner.display_name}`) : null);
   }
 
   const delGuide = !g.can_delete ? h('span') : h('button', { class: 'danger ghost', onclick: async () => {
-    if (!confirm(`Delete "${g.title}" and all its screenshots? This can't be undone.`)) return;
-    await api(`/api/guides/${id}`, { method: 'DELETE' }); location.hash = '#/';
+    try { await api(`/api/guides/${id}`, { method: 'DELETE' }); } catch (x) { return toast(x.message); }
+    location.hash = '#/';
+    toast('Moved to the trash. Its share link no longer works.', { label: 'Undo', run: async () => {
+      await api(`/api/trash/${id}/restore`, { method: 'POST' }); location.hash = `#/guide/${id}`;
+    } });
   } }, 'Delete guide');
   view.replaceChildren(
     h('div', { class: 'crumbs' }, h('a', { href: '#/', class: 'muted', style: 'text-decoration:none' }, '← All guides'), delGuide),
     title, desc, libraryRow(),
-    langLine,
+    langLine, checkBanner,
     h('div', { class: 'toolbar' },
       polishBtn, progress, findBtn,
       h('span', { class: 'spacer' }),
-      h('div', { class: 'share' }, h('code', {}, absolute(g.share_url)), h('button', { onclick: copyLink }, 'Copy link')),
-      h('button', { onclick: () => window.open(g.share_url, '_blank') }, 'View'),
-      h('button', { onclick: copyEmbed, title: 'Copy HTML to put this guide inside a wiki or intranet page' }, 'Embed')),
+      shareRow),
     h('div', { class: 'toolbar2' },
       commentsBtn,
       h('button', { onclick: showHistory }, '🕘 History'),
       h('select', { class: 'export', onchange: (e) => {
         const v = e.target.value; e.target.value = '';
-        if (v === 'pdf') window.open(`${g.share_url}?print=1`, '_blank'); else if (v) location.href = `${g.share_url}/${v}`;
+        if (v === 'pdf') window.open(g.downloads.pdf, '_blank'); else if (v) location.href = g.downloads[v];
       } }, h('option', { value: '' }, 'Download…'), h('option', { value: 'pdf' }, 'PDF'), h('option', { value: 'export.docx' }, 'Word (.docx)'),
         h('option', { value: 'export.html' }, 'HTML'), h('option', { value: 'export.md.zip' }, 'Markdown')),
       g.source || ai.provider === 'none' ? null : h('button', { onclick: () => { translateBox.hidden = !translateBox.hidden; langIn.focus(); } }, '🌐 Translate'),
@@ -713,6 +826,8 @@ async function showGuide(id) {
     guideComments, historyBox,
     rackyBox,
     g.steps.length ? list : h('div', { class: 'empty' }, 'No steps recorded yet.'));
+  renderShare();
+  setCheck(g);
   renderRacky();
   renderLangs();
   renderGuideComments();
@@ -751,9 +866,10 @@ async function showPage(pid) {
       const move = (d) => { const j = i + d; if (j < 0 || j >= p.items.length) return; [p.items[i], p.items[j]] = [p.items[j], p.items[i]]; saveItems(); };
       let body;
       if (it.type === 'guide') {
-        body = it.missing ? h('span', { class: 'muted' }, 'A guide that was deleted (it is left out of the page)')
+        body = it.missing ? h('span', { class: 'muted' }, 'A guide that was deleted (it is left out of the page, and comes back if you restore it)')
           : it.hidden ? h('span', { class: 'muted' }, "Someone's private guide (only they can see its title)")
           : h('a', { href: `#/guide/${it.guide_id}` }, `📄 ${it.title}`);
+        if (it.link_off) body = h('span', {}, body, h('span', { class: 'muted small' }, ' · its link is off, so readers don\u2019t see it here'));
       } else {
         const input = h(it.type === 'heading' ? 'input' : 'textarea', { class: it.type === 'heading' ? 'item-h' : 'item-t', rows: 3,
           placeholder: it.type === 'heading' ? 'Section heading' : 'Text (supports **bold** and `code`)',
@@ -772,6 +888,11 @@ async function showPage(pid) {
   const lib = h('select', { disabled: !p.is_mine && !me.system, onchange: async (e) => {
     try { await save({ library: e.target.value }); toast(p.library === 'shared' ? 'Shared with everyone' : 'Only you can see it now'); } catch (x) { toast(x.message); e.target.value = p.library; }
   } }, h('option', { value: 'private', selected: p.library === 'private' }, '🔒 Only me'), h('option', { value: 'shared', selected: p.library === 'shared' }, '👥 Shared with everyone'));
+  const shareRow = h('span', { class: 'share-row' });
+  const renderShare = () => shareRow.replaceChildren(
+    shareBox(p, `/api/pages/${pid}`, 'page', (x) => { p = { ...x, items: p.items }; renderShare(); }),
+    h('button', { disabled: !p.link_on, onclick: () => window.open(p.share_url, '_blank') }, 'View'),
+    h('button', { disabled: !p.link_on, onclick: () => window.open(`${p.share_url}?print=1`, '_blank') }, 'PDF'));
   const title = h('input', { class: 'title-in', value: p.title, oninput: (e) => saveText({ title: e.target.value }) });
   const desc = h('textarea', { class: 'desc-in', rows: 2, placeholder: 'Introduction (optional)', oninput: (e) => saveText({ description: e.target.value }) });
   desc.value = p.description;
@@ -783,13 +904,12 @@ async function showPage(pid) {
       } }, 'Delete page') : h('span')),
     title, desc, h('div', { class: 'libline' }, lib),
     h('div', { class: 'toolbar' }, h('span', { class: 'spacer' }),
-      h('div', { class: 'share' }, h('code', {}, absolute(p.share_url)), h('button', { onclick: () => navigator.clipboard.writeText(absolute(p.share_url)).then(() => toast('Link copied')) }, 'Copy link')),
-      h('button', { onclick: () => window.open(p.share_url, '_blank') }, 'View'),
-      h('button', { onclick: () => window.open(`${p.share_url}?print=1`, '_blank') }, 'PDF')),
+      shareRow),
     items,
     h('div', { class: 'row add-items' }, pick,
       h('button', { onclick: () => { p.items.push({ type: 'heading', text: '' }); saveItems().then(() => items.lastChild?.querySelector('input')?.focus()); } }, '+ Heading'),
       h('button', { onclick: () => { p.items.push({ type: 'text', text: '' }); saveItems().then(() => items.lastChild?.querySelector('textarea')?.focus()); } }, '+ Text')));
+  renderShare();
   renderItems();
 }
 
@@ -815,6 +935,7 @@ async function route() {
     if (m) await showGuide(m[1]);
     else if (pm) await showPage(pm[1]);
     else if (location.hash.startsWith('#/pages')) await showPages();
+    else if (location.hash.startsWith('#/trash')) await showTrash();
     else if (location.hash.startsWith('#/account')) await showAccount();
     else if (location.hash.startsWith('#/download')) await showDownloads();
     else if (location.hash.startsWith('#/admin')) await showAdmin();

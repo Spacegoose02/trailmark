@@ -102,6 +102,25 @@ notification says how many failed.
 Settings (server, your device key, last capture mode and library) are stored in `%APPDATA%\Trailmark\config.json`.
 If an admin disables your account or you sign the PC out from your account page, the app tells you to sign in again.
 
+## Blur private info before the screenshot is sent
+
+On by default (**Blur private info before each screenshot is sent** in Settings). The app reads each picture with the
+text recognition built into Windows and blurs, before anything is uploaded:
+
+- email addresses, phone, card, account and ID numbers, long numbers and IP addresses;
+- any words you list in Settings, separated by commas (customer names, a project code name);
+- with **Include what I type** off, the field you just typed in, and what you typed wherever it shows up later in the
+  recording.
+
+If you type something of that kind, such as a card number, the step says "Fill in **Card number**" without the value.
+
+This all happens on your PC, and the unblurred picture is never saved or sent. If a picture can't be checked, the step
+is sent without it and the stop notification says so. Text recognition misses things, so still look over the guide.
+
+It needs Windows text recognition for at least one installed language. If there is none, Settings says so, and the
+message at the start of each recording says that nothing will be blurred. Add it in Windows **Settings → Time & language → Language &
+region**.
+
 ## Build it yourself
 
 ```powershell

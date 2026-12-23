@@ -73,6 +73,7 @@ docker logs trailmark     # first start prints the setup key
 | `ANTHROPIC_API_KEY`, `CLAUDE_MODEL` | empty, `claude-sonnet-5-5` | Use Claude instead of the local model |
 | `TRAILMARK_AUTO_REDACT` | `false` | `true` blurs what **Find private info** would find in every new screenshot, before anyone sees it |
 | `TRAILMARK_REDACT_WORDS` | empty | Extra words to always find and blur, comma separated (customer names, code names) |
+| `TRAILMARK_TRASH_DAYS` | `30` | Days a deleted guide stays in the trash before it is removed for good |
 | `TRAILMARK_WINDOWS_URL` | latest GitHub release | Where **Get the recorder** sends people for the Windows installer. `TrailmarkSetup.exe` or `Trailmark.exe` in `<data>/downloads/` is served instead when it exists |
 | `RACKY_*` | empty | See [Racky integration](racky.md) |
 

@@ -32,13 +32,15 @@ from pynput import keyboard, mouse
 import pystray
 
 import capture_geometry as geo
+import private_text
+import screen_text
 import winapi as win
 
 APP = "Trailmark"
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP
 CONFIG_FILE = CONFIG_DIR / "config.json"
 DEFAULTS = {"server_url": "http://localhost:8080", "token": "", "user": None, "record_typed_values": True,
-            "capture_mode": "screen"}
+            "capture_mode": "screen", "blur_before_capture": True, "blur_words": ""}
 
 ROLE_BY_TYPE = {
     "ButtonControl": "button", "SplitButtonControl": "button", "HyperlinkControl": "link",
@@ -151,12 +153,17 @@ class Recorder:
         self.guide = None
         self.paused = False
         self.events = queue.Queue()     # raw input from the hooks
+        self.pictures = queue.Queue()   # steps whose picture still has to be checked for private info
         self.uploads = queue.Queue()    # finished steps waiting to be sent
         self.typing = None              # {"target": ..., "chars": [], "x", "y"} while typing into a field
         self.mode, self.hwnd, self.pid, self.region, self.ignored = "screen", None, None, None, 0
         self.mods = set()
         self.failed = 0
+        self.unchecked = 0              # pictures left out because they couldn't be checked for private info
+        self.typed = []                 # typed this recording with "Include what I type" off: hidden in pictures
+        self.blur = False               # set at the start of each recording
         threading.Thread(target=self._capture_loop, daemon=True).start()
+        threading.Thread(target=self._picture_loop, daemon=True).start()
         threading.Thread(target=self._upload_loop, daemon=True).start()
         mouse.Listener(on_click=self._on_click).start()
         keyboard.Listener(on_press=self._on_press, on_release=self._on_release).start()
@@ -190,6 +197,8 @@ class Recorder:
         self.mode, self.hwnd, self.region = mode, hwnd, region
         self.pid = win.window_pid(hwnd) if hwnd else None
         self.ignored = 0
+        self.typed, self.unchecked = [], 0
+        self.blur = self.cfg.get("blur_before_capture", True) and screen_text.available()
         self.guide = self.server.create_guide(title, library)
         self.paused = False
         self.typing = None
@@ -199,6 +208,7 @@ class Recorder:
         self.events.put(("flush",))
         self.events.join()          # finish capturing everything already clicked or typed
         guide, self.guide = self.guide, None
+        self.pictures.join()
         self.uploads.join()
         return guide
 
@@ -237,10 +247,7 @@ class Recorder:
     def _grab(self, rect):
         with mss.mss() as sct:
             shot = sct.grab(rect)
-        img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
-        buf = io.BytesIO()
-        img.save(buf, "JPEG", quality=85)
-        return buf.getvalue()
+        return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
 
     def _describe_control(self, c, area):
         if c is None:
@@ -290,7 +297,7 @@ class Recorder:
         if area is None:
             self.ignored += 1
             return
-        jpeg = self._grab(area)   # photograph first, before the click changes the screen
+        img = self._grab(area)   # photograph first, before the click changes the screen
         c = uia.ControlFromPoint(x, y)
         if c is not None and c.ProcessId == os.getpid():
             return  # our own tray menu or dialogs
@@ -300,7 +307,7 @@ class Recorder:
         ev.update(click_x=lx, click_y=ly)
         if right:
             ev["text"] = f"Right-click **{target['label']}**" if target.get("label") else "Right-click the highlighted area"
-        self._queue(ev, jpeg)
+        self._queue(ev, img)
 
     def _in_scope_for_keys(self):
         """Keys count only when the chosen app is in front (window mode)."""
@@ -362,16 +369,49 @@ class Recorder:
         area = self._rect_for(t["x"], t["y"])
         if area is None:
             return
-        jpeg = self._grab(area)
+        img = self._grab(area)
         ev = self._base_event("type", t["target"], t["window"], t["proc"], area)
         ev["pressed_enter"] = pressed_enter
-        if self.cfg.get("record_typed_values", True) and t["target"].get("field_type") != "password":
-            ev["value"] = value
-        self._queue(ev, jpeg)
+        hide = []
+        if t["target"].get("field_type") != "password":
+            if not self.cfg.get("record_typed_values", True):
+                if len(value.strip()) >= 3:  # shorter ones would blur half the screen
+                    self.typed.append(value.strip())
+                hide = [t["target"].get("rect")]
+            elif not (self.cfg.get("blur_before_capture", True) and private_text.is_private(value, self._words())):
+                ev["value"] = value  # a card number or email blurred in the picture stays out of the text too
+        self._queue(ev, img, hide)
 
-    def _queue(self, ev, jpeg):
+    def _queue(self, ev, img, hide=()):
         if self.guide:
-            self.uploads.put((self.guide["id"], ev, jpeg))
+            self.pictures.put((self.guide["id"], ev, img, [r for r in hide if r], tuple(self.typed)))
+
+    # ----- picture worker: blur private info in memory, so it never leaves this PC. On its own thread because
+    # reading a screen takes a moment, and the next click must be photographed straight away.
+    def _words(self):
+        return private_text.split_words(self.cfg.get("blur_words", ""))
+
+    def _finish_picture(self, img, hide, typed):
+        boxes = [(r["x"], r["y"], r["w"], r["h"]) for r in hide]
+        if self.blur:
+            boxes += private_text.find(screen_text.read(img), [*self._words(), *typed])
+        img = private_text.blur(img, boxes)
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=85)
+        return buf.getvalue()
+
+    def _picture_loop(self):
+        while True:
+            gid, ev, img, hide, typed = self.pictures.get()
+            jpeg = None
+            try:
+                jpeg = self._finish_picture(img, hide, typed) if img else None
+            except Exception as e:  # never send a picture that couldn't be checked; the step still goes
+                print("blur failed, picture left out:", e, file=sys.stderr)
+                self.unchecked += 1
+            finally:
+                self.uploads.put((gid, ev, jpeg))
+                self.pictures.task_done()
 
     # ----- upload worker (keeps order, retries while the server is unreachable)
     def _upload_loop(self):
@@ -491,16 +531,23 @@ def settings_dialog(cfg: dict, on_save):
     state = {"token": cfg.get("token", ""), "user": cfg.get("user")}
     url = tk.StringVar(value=cfg["server_url"])
     typed = tk.BooleanVar(value=cfg["record_typed_values"])
+    blur = tk.BooleanVar(value=cfg.get("blur_before_capture", True)); words = tk.StringVar(value=cfg.get("blur_words", ""))
     uname = tk.StringVar(value=(state["user"] or {}).get("username", "")); pw = tk.StringVar()
     tk.Label(frm, text="Server URL").grid(row=0, column=0, sticky="w")
     tk.Entry(frm, textvariable=url, width=44).grid(row=1, column=0, columnspan=2, pady=(0, 10))
     acct = tk.LabelFrame(frm, text="Account", padx=10, pady=8); acct.grid(row=2, column=0, columnspan=2, sticky="we")
     tk.Checkbutton(frm, text="Include what I type in step text (passwords are never recorded)",
                    variable=typed).grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 0))
+    tk.Checkbutton(frm, text="Blur private info before each screenshot is sent", variable=blur).grid(
+        row=5, column=0, columnspan=2, sticky="w")
+    tk.Label(frm, fg="#667085", justify="left", text="Emails, phone, card and ID numbers and IP addresses, plus these words\n"
+             "(separate them with commas):" if screen_text.available() else screen_text.HELP).grid(
+        row=6, column=0, columnspan=2, sticky="w", padx=(22, 0))
+    tk.Entry(frm, textvariable=words, width=40).grid(row=7, column=0, columnspan=2, sticky="w", padx=(24, 0))
 
     def values():
         return {"server_url": url.get().strip(), "token": state["token"], "user": state["user"],
-                "record_typed_values": typed.get()}
+                "record_typed_values": typed.get(), "blur_before_capture": blur.get(), "blur_words": words.get()}
 
     def sign_in(_e=None):
         try:
@@ -548,7 +595,7 @@ def settings_dialog(cfg: dict, on_save):
         on_save(values()); root.destroy()
 
     draw()
-    btns = tk.Frame(frm); btns.grid(row=5, column=0, columnspan=2, sticky="e", pady=(12, 0))
+    btns = tk.Frame(frm); btns.grid(row=8, column=0, columnspan=2, sticky="e", pady=(12, 0))
     tk.Button(btns, text="Done", command=close).pack(side="left")
     root.protocol("WM_DELETE_WINDOW", close)
     root.mainloop()
@@ -613,6 +660,8 @@ class TrayApp:
                 msg = "Recording saved. Opening the editor…"
                 if self.rec.failed:
                     msg += f" ({self.rec.failed} steps failed to upload)"
+                if self.rec.unchecked:
+                    msg += f" {self.rec.unchecked} steps have no picture because it couldn't be checked for private info."
                 if self.rec.ignored:
                     msg += f" Ignored {self.rec.ignored} clicks outside the chosen area."
                 self.notify(msg)
@@ -644,7 +693,10 @@ class TrayApp:
                     return
                 self.refresh()
                 where = {"screen": "", "window": " (only this app)", "region": " (only the selected area)"}[choice["mode"]]
-                self.notify(f"Recording{where}. Click through your task, then press Ctrl+Alt+R to stop.")
+                msg = f"Recording{where}. Click through your task, then press Ctrl+Alt+R to stop."
+                if self.cfg.get("blur_before_capture", True) and not self.rec.blur:
+                    msg += " Private info will NOT be blurred: see Settings."
+                self.notify(msg)
         finally:
             self.busy.release()
 
@@ -684,7 +736,22 @@ def already_running() -> bool:
         return False
 
 
+def check_text_recognition() -> int:
+    """`Trailmark.exe --check-text-recognition`, used by the build: 0 works, 3 Windows has none, 4 it's broken."""
+    if screen_text.OcrEngine is None:
+        return 4
+    if not screen_text.available():
+        return 3
+    try:
+        screen_text.read(Image.new("RGB", (400, 200), "white"))
+        return 0
+    except Exception:
+        return 4
+
+
 if __name__ == "__main__":
+    if "--check-text-recognition" in sys.argv:
+        sys.exit(check_text_recognition())
     if already_running():
         ctypes.windll.user32.MessageBoxW(None, "Trailmark is already running. Look for its icon in the taskbar "
                                          "corner (click ^ if it's hidden).", APP, 0x40)

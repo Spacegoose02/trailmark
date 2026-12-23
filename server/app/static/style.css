@@ -154,3 +154,10 @@ a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff;
 .install-steps code{background:#eef0f6;border-radius:5px;padding:1px 6px;font-size:13px}
 .panel .share{max-width:520px}
 .panel .share code{max-width:none;flex:1}
+.share.off{border-style:dashed}
+.share-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.check-due{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#fff3dc;border:1px solid #f0d49b;border-radius:12px;padding:10px 14px;margin:14px 0 0}
+.check-due>span{flex:1;min-width:260px}
+.users tr.off td.actions{opacity:1}
+.trash-actions{display:flex;gap:6px;flex-shrink:0}
+.hand-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}

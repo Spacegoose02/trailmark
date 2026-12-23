@@ -5,7 +5,7 @@ Record a task once and get a step-by-step how-to guide with screenshots, ready f
 ![A shared guide](docs/images/share-page.png)
 
 - **Windows app** (`Trailmark.exe`): a tray app that records clicks and typing in *any* Windows program: the whole
-  screen, one app window, or a region you draw.
+  screen, one app window, or a region you draw. Private info is blurred on your PC before a screenshot is sent.
 - **Browser extension** (Chrome / Edge): records web apps with exact button and field names, including inside
   iframes and web components: clicks, right-clicks, typing, shortcuts, drags, scrolling, Back/Forward and tab
   switches. Private info is blurred on the page before each screenshot is taken.
@@ -18,7 +18,9 @@ Record a task once and get a step-by-step how-to guide with screenshots, ready f
 - **Editing**: arrows, boxes, text labels and crop on screenshots; comments; full version history; AI polish and
   AI translation into linked copies.
 - **Finding and sharing**: search every step, folders, view counts, Word/PDF/HTML/Markdown, embeds for wikis, and
-  **Pages** that gather several guides into one document.
+  **Pages** that gather several guides into one document. Share links can be turned off or replaced.
+- **Upkeep**: "check this guide again" reminders, a trash for deleted guides, and handing a leaver's guides to a
+  colleague.
 - **Guide me**: with the extension, a guide plays over the real web app and points at each thing to click.
 
 ```

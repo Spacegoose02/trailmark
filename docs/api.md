@@ -19,6 +19,7 @@ admin that sees every guide; meant for setup and scripts). Share pages under `/g
 | GET / POST | `/api/admin/users` | Admin. List / `{ username, display_name?, team?, is_admin? }` → `{ user, invite_url }` |
 | PATCH | `/api/admin/users/{id}` | Admin. `{ display_name?, team?, is_admin?, disabled? }`. Disabling signs them out everywhere |
 | POST | `/api/admin/users/{id}/invite` | Admin. New invite / password-reset link; signs them out everywhere |
+| GET / POST | `/api/admin/users/{id}/handover` | Admin, disabled people only (409 otherwise). What they own / `{ to }` gives it all to that user |
 | GET | `/api/teams` | Team names in use |
 
 ## Recording
@@ -40,9 +41,14 @@ instead of adding one.
 
 | Method | Path | |
 |---|---|---|
-| GET | `/api/guides` | `?library=private\|shared&team=...&folder=...&q=...`. Shared guides plus your own private ones. `q` searches titles, summaries, steps and tips (every word must match); `folder` includes subfolders |
+| GET | `/api/guides` | `?library=private\|shared&team=...&folder=...&q=...`. Shared guides plus your own private ones. `q` searches titles, summaries, steps and tips (every word must match); `folder` includes subfolders; `check_due=true` keeps guides whose check is due |
 | GET | `/api/folders` | Folder names in use on guides you can see |
-| GET / PATCH / DELETE | `/api/guides/{id}` | `PATCH { title?, description?, team?, folder?, library? }`. Only the author moves a guide between libraries; only the author or an admin deletes it. Someone else's private guide is a 404 |
+| GET / PATCH / DELETE | `/api/guides/{id}` | `PATCH { title?, description?, team?, folder?, library? }`. Only the author moves a guide between libraries; only the author or an admin deletes it, which moves it to the trash. Someone else's private guide is a 404 |
+| PUT | `/api/guides/{id}/link` | `{ on }` turns the share link off or on; `{ replace: true }` makes a new link and stops the old one. Author, or an admin for shared guides. The guide's `link_on` says which it is. `PUT /api/pages/{id}/link` does the same for a Page |
+| PUT | `/api/guides/{id}/review` | `{ days }`: ask for a check every so many days (0 = never) → the guide, with `review_due` and `check_due` |
+| POST | `/api/guides/{id}/reviewed` | Mark as checked now; the next check is `review_days` later |
+| GET | `/api/trash` | `{ days, guides }`: deleted guides you can restore |
+| POST / DELETE | `/api/trash/{id}/restore`, `/api/trash/{id}` | Restore / remove for good |
 | PATCH / DELETE | `/api/steps/{id}` | `PATCH { text?, tip?, highlight?, redactions?, annotations?, crop?, clear_crop? }`. `redactions` is the full list of blur boxes, as fractions of the original image: `[{ x, y, w, h }]`. `annotations` is the full list of drawings: `{ type: "box", x, y, w, h }`, `{ type: "arrow", x1, y1, x2, y2 }` or `{ type: "text", x, y, text }`, each with `color` (`orange`, `red`, `blue`, `green`, `black`). `crop` is `{ x, y, w, h }` |
 | PUT | `/api/steps/{id}/screenshot` | multipart `screenshot` (any image): replace the picture |
 | POST | `/api/guides/{id}/steps/manual` | `{ text, after? }`: a written step, after step `after` (or at the end) |
@@ -63,7 +69,12 @@ instead of adding one.
 | GET | `/api/downloads` | `{ server_url, windows: { url, from_server, size, portable_url, portable_from_server }, extension: { url, version } \| null }` for **Get the recorder** |
 | POST / DELETE | `/api/guides/{id}/racky` | Publish (`{ force? }`; 409 if edited in Racky) / unlink |
 
+`image_url`, `cover_url` and the guide's `downloads` (`view`, `pdf`, `export.docx`, `export.html`, `export.md.zip`) are
+signed addresses that work without the token for one to two days, also when the share link is off. Don't store them.
+
 ## Public
+
+These answer 404 when the link is off, replaced, or the guide is in the trash.
 
 | Path | |
 |---|---|

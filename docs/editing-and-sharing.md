@@ -28,7 +28,7 @@ guide, and the first matching step shows under the title.
 - **Reorder**: drag a step by its number, or use ↑ ↓.
 - **+ Tip** adds a highlighted note under a step.
 - **Hide highlight** shows the plain screenshot instead of the boxed one.
-- **Delete** removes a step; **Delete guide** (top right) removes everything, after a confirmation.
+- **Delete** removes a step; **Delete guide** (top right) moves the whole guide to the [trash](#trash).
 
 A step with a highlighted field (the box and the click point are drawn by the server):
 
@@ -142,7 +142,20 @@ On the share page, readers switch between the languages:
 
 The editor shows how many times the link was opened (👁, also counted for embeds and Pages).
 
-From that page (or **Download…** in the editor) people can:
+### Turn off or replace a link
+
+A share link opens for anyone who has it, also when the guide is **Only me**. Next to the link in the editor:
+
+- **Turn off** stops the link, its embeds and its downloads straight away. People who can see the guide in Trailmark
+  still can, and **View** and **Download…** in the editor keep working. **Turn on** brings the same link back.
+- **New link** makes a different link and stops the old one for good, for when it reached the wrong people.
+
+Readers of a dead link see "This link doesn't work", without the guide's name. A guide whose link is off is also left
+out of [Pages](#pages-several-guides-in-one-document) for readers, and of the language links on its translations.
+Copies someone already downloaded, and notes published to Racky, are not affected. The person who made the guide can
+change its link, and so can an admin if the guide is shared. Pages have the same buttons.
+
+From the shared page (or **Download…** in the editor) people can:
 - **▶ Guide me**: follow the guide on screen in the real app, with the browser extension. See
   [Guide me](extension.md#guide-me-follow-a-guide-on-screen).
 - **Save as PDF**: the browser's print dialog, with a print layout (one step never splits across pages).
@@ -155,6 +168,21 @@ From that page (or **Download…** in the editor) people can:
 compact, always shows the latest version, and links to the full guide.
 
 ![A guide embedded in an intranet page](images/embed.png)
+
+## Check a guide again
+
+Apps change and guides go stale. Under the title, **⏰ Check again** sets a reminder: every month, 3 months, 6 months
+or year. When the date passes, the guide gets a **Check due** label, the guide list shows a **To check** tab, and the
+editor asks whether the guide is still right. Fix what changed and click **Mark as checked** to start the next wait.
+Everyone who can see the guide sees the reminder, and any of them can do the check. Trailmark doesn't send email.
+
+## Trash
+
+**Delete guide** moves a guide to the trash, with **Undo** straight away. **🗑 Trash** on the guide list shows deleted
+guides for 30 days. **Restore** brings one back with its steps, pictures, history, comments and share link.
+**Delete for good** removes it at once. While a guide is in the trash its link doesn't work, and Pages leave it out.
+You see your own deleted guides; admins also see deleted shared guides. Admins can change the 30 days with
+`TRAILMARK_TRASH_DAYS` (see [Server setup](server-setup.md#settings-env)).
 
 ## Pages: several guides in one document
 

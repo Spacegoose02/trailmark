@@ -28,8 +28,18 @@ On the People page an admin can also:
 - make someone an **admin** (admins manage people and can delete any shared guide);
 - **Reset password**: a fresh invite link. It signs them out on every device until they set a new password;
 - **Disable** someone who left. They are signed out everywhere and can't sign in. Their shared guides stay.
+- **Hand over guides** of someone you disabled (next section).
 
 You can't disable yourself or remove your own admin rights, so there is always at least one admin.
+
+## When someone leaves
+
+Disable them, then click **Hand over guides** on their row and pick a colleague. That person becomes the owner of
+everything the leaver had: private and shared guides, guides in the trash, and Pages. Private guides stay private, but
+to the new owner. The editor then says "Recorded by Sam Lee, now owned by you".
+
+This only works for a disabled account, so an admin can't open the private guides of someone who still works here. It
+moves everything at once and can't be undone in one go. Enabling the account again doesn't give the guides back.
 
 ## Signing in
 
@@ -70,8 +80,8 @@ The guide list has tabs for **Everything**, **My guides** and **Shared with ever
 
 ![My guides](images/library-mine.png)
 
-Share links (`/g/...`) work the same for private and shared guides: anyone with the link can read the guide. Don't
-send the link if the guide isn't ready.
+Share links (`/g/...`) work the same for private and shared guides: anyone with the link can read the guide. You can
+[turn off or replace a link](editing-and-sharing.md#turn-off-or-replace-a-link).
 
 ## Teams
 

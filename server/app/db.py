@@ -104,6 +104,19 @@ MIGRATIONS = [
     "ALTER TABLE guides ADD COLUMN source_id TEXT",
     "ALTER TABLE guides ADD COLUMN language TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE guides ADD COLUMN translated_at REAL",
+    # Share links can be turned off (0) and replaced (a new share_id).
+    "ALTER TABLE guides ADD COLUMN link_on INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE pages ADD COLUMN link_on INTEGER NOT NULL DEFAULT 1",
+    # Trash: a deleted guide keeps everything until it is restored or removed for good.
+    "ALTER TABLE guides ADD COLUMN deleted_at REAL",
+    "ALTER TABLE guides ADD COLUMN deleted_by TEXT",
+    # Who recorded a guide, once an admin has handed it to someone else.
+    "ALTER TABLE guides ADD COLUMN recorded_by TEXT",
+    # "Check this guide again" reminders: how often (days, 0 = never), when next, and who last checked it.
+    "ALTER TABLE guides ADD COLUMN review_days INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE guides ADD COLUMN review_due REAL",
+    "ALTER TABLE guides ADD COLUMN reviewed_at REAL",
+    "ALTER TABLE guides ADD COLUMN reviewed_by TEXT",
 ]
 
 
@@ -131,7 +144,7 @@ def set_racky(guide_id: str, **fields):
 def guides_needing_sync(quiet_for: float) -> list[str]:
     """Published guides edited since their last sync, and not edited in the last `quiet_for` seconds."""
     with conn() as c:
-        rows = c.execute("""SELECT id FROM guides WHERE racky_note_id IS NOT NULL
+        rows = c.execute("""SELECT id FROM guides WHERE racky_note_id IS NOT NULL AND deleted_at IS NULL
                             AND updated_at > COALESCE(racky_synced_at, 0) AND updated_at < ?""",
                          (time.time() - quiet_for,)).fetchall()
     return [r[0] for r in rows]
@@ -188,11 +201,15 @@ def _like(q: str) -> str:
 
 
 def list_guides(viewer_id: str | None = None, library: str | None = None, team: str | None = None,
-                see_all: bool = False, q: str | None = None, folder: str | None = None) -> list[dict]:
+                see_all: bool = False, q: str | None = None, folder: str | None = None,
+                review_due: bool = False) -> list[dict]:
     """Guides a person can see: the shared library plus their own private guides.
 
     `q` searches titles, summaries, step text and tips; every word must appear somewhere in the guide."""
-    where, args = [], []
+    where, args = ["g.deleted_at IS NULL"], []
+    if review_due:
+        where.append("g.review_due<=?")
+        args.append(time.time())
     for word in (q or "").split()[:8]:
         pat = _like(word.lower())
         where.append(r"""(LOWER(g.title) LIKE ? ESCAPE '\' OR LOWER(g.description) LIKE ? ESCAPE '\'
@@ -223,7 +240,7 @@ def list_guides(viewer_id: str | None = None, library: str | None = None, team: 
                      (SELECT COALESCE(SUM(views), 0) FROM guide_views v WHERE v.guide_id=g.id) AS views,
                      (SELECT id FROM steps WHERE guide_id=g.id AND has_shot=1 ORDER BY position LIMIT 1) AS cover_step
               FROM guides g LEFT JOIN steps s ON s.guide_id=g.id LEFT JOIN users u ON u.id=g.owner_id
-              {'WHERE ' + ' AND '.join(where) if where else ''}
+              WHERE {' AND '.join(where)}
               GROUP BY g.id ORDER BY g.updated_at DESC"""
     with conn() as c:
         rows = c.execute(sql, args).fetchall()
@@ -232,18 +249,20 @@ def list_guides(viewer_id: str | None = None, library: str | None = None, team: 
 
 def teams() -> list[str]:
     with conn() as c:
-        rows = c.execute("""SELECT team FROM users WHERE team<>'' UNION SELECT team FROM guides WHERE team<>''
+        rows = c.execute("""SELECT team FROM users WHERE team<>'' UNION
+                            SELECT team FROM guides WHERE team<>'' AND deleted_at IS NULL
                             ORDER BY 1""").fetchall()
     return [r[0] for r in rows]
 
 
-def get_guide(guide_id: str = None, share_id: str = None, with_steps=True) -> dict | None:
+def get_guide(guide_id: str = None, share_id: str = None, with_steps=True, trashed=False) -> dict | None:
+    """A guide, or None when it doesn't exist or is in the trash (`trashed=True` finds those too)."""
     with conn() as c:
         if share_id:
             row = c.execute("SELECT * FROM guides WHERE share_id=?", (share_id,)).fetchone()
         else:
             row = c.execute("SELECT * FROM guides WHERE id=?", (guide_id,)).fetchone()
-        if not row:
+        if not row or (row["deleted_at"] and not trashed):
             return None
         g = _guide(row)
         if with_steps:
@@ -268,8 +287,89 @@ def update_guide(guide_id: str, fields: dict):
         touch(c, guide_id)
 
 
+# ---------- Share links (guides and pages) ----------
+
+def set_link(table: str, item_id: str, on: bool | None = None, replace: bool = False):
+    """Turn a share link on or off, or swap it for a new one. Doesn't touch updated_at: the content is the same."""
+    assert table in ("guides", "pages")
+    with conn() as c:
+        if on is not None:
+            c.execute(f"UPDATE {table} SET link_on=? WHERE id=?", (int(on), item_id))
+        if replace:
+            c.execute(f"UPDATE {table} SET share_id=?, link_on=1 WHERE id=?", (secrets.token_urlsafe(9), item_id))
+
+
+# ---------- "Check this guide again" reminders ----------
+
+def set_review(guide_id: str, days: int):
+    """Remind every `days` days from now; 0 turns the reminder off."""
+    with conn() as c:
+        c.execute("UPDATE guides SET review_days=?, review_due=? WHERE id=?",
+                  (days, time.time() + days * 86400 if days else None, guide_id))
+
+
+def mark_reviewed(guide_id: str, user_id: str | None):
+    now = time.time()
+    with conn() as c:
+        c.execute("""UPDATE guides SET reviewed_at=?, reviewed_by=?,
+                     review_due=CASE WHEN review_days>0 THEN ? + review_days * 86400 END WHERE id=?""",
+                  (now, user_id, now, guide_id))
+
+
+# ---------- Trash ----------
+
+def trash_guide(guide_id: str, user_id: str | None):
+    with conn() as c:
+        c.execute("UPDATE guides SET deleted_at=?, deleted_by=? WHERE id=?", (time.time(), user_id, guide_id))
+
+
+def untrash_guide(guide_id: str):
+    with conn() as c:
+        c.execute("UPDATE guides SET deleted_at=NULL, deleted_by=NULL WHERE id=?", (guide_id,))
+
+
+def list_trash(viewer_id: str | None, is_admin: bool = False, see_all: bool = False) -> list[dict]:
+    """Trashed guides this person could delete for good: their own, plus shared ones for admins."""
+    sql = """SELECT g.id, g.title, g.library, g.owner_id, g.deleted_at, u.display_name AS owner_name,
+                    d.display_name AS deleted_by_name,
+                    (SELECT COUNT(*) FROM steps s WHERE s.guide_id=g.id) AS step_count
+             FROM guides g LEFT JOIN users u ON u.id=g.owner_id LEFT JOIN users d ON d.id=g.deleted_by
+             WHERE g.deleted_at IS NOT NULL"""
+    args = []
+    if not see_all:
+        sql += " AND (g.owner_id=? OR (? AND g.library='shared'))"
+        args = [viewer_id, int(is_admin)]
+    with conn() as c:
+        return [dict(r) for r in c.execute(sql + " ORDER BY g.deleted_at DESC", args)]
+
+
+def expired_trash(days: float) -> list[str]:
+    with conn() as c:
+        return [r[0] for r in c.execute("SELECT id FROM guides WHERE deleted_at<?", (time.time() - days * 86400,))]
+
+
+# ---------- Handing one person's guides and pages to another ----------
+
+def owned_counts(user_id: str) -> dict:
+    with conn() as c:
+        r = c.execute("""SELECT COALESCE(SUM(deleted_at IS NULL AND library='private'), 0) AS private,
+                                COALESCE(SUM(deleted_at IS NULL AND library='shared'), 0) AS shared,
+                                COALESCE(SUM(deleted_at IS NOT NULL), 0) AS trash
+                         FROM guides WHERE owner_id=?""", (user_id,)).fetchone()
+        pages = c.execute("SELECT COUNT(*) FROM pages WHERE owner_id=?", (user_id,)).fetchone()[0]
+    return {**dict(r), "pages": pages}
+
+
+def hand_over(from_id: str, to_id: str):
+    with conn() as c:
+        c.execute("UPDATE guides SET recorded_by=COALESCE(recorded_by, owner_id), owner_id=? WHERE owner_id=?",
+                  (to_id, from_id))
+        c.execute("UPDATE pages SET owner_id=? WHERE owner_id=?", (to_id, from_id))
+
+
 def delete_guide(guide_id: str):
-    g = get_guide(guide_id)
+    """Remove a guide and its pictures for good. Deleting in the app goes to the trash first (trash_guide)."""
+    g = get_guide(guide_id, trashed=True)
     if not g:
         return
     for s in g["steps"]:
@@ -365,7 +465,7 @@ def _remove_shots(step_id: str):
 
 def folders(viewer_id: str | None, see_all: bool = False) -> list[str]:
     """Folder names in use on guides the person can see, with their parent folders."""
-    sql = "SELECT DISTINCT folder FROM guides WHERE folder<>''"
+    sql = "SELECT DISTINCT folder FROM guides WHERE folder<>'' AND deleted_at IS NULL"
     args = []
     if not see_all:
         sql += " AND (library='shared' OR owner_id=?)"
