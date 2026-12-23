@@ -1,8 +1,31 @@
 # API
 
-Interactive docs: `http://<server>:8080/api/docs`. All `/api` calls need `Authorization: Bearer <token>`, where the
-token is a personal device token from `/api/auth/login` (`tm_...`) or the server key (`TRAILMARK_TOKEN`, acts as an
-admin that sees every guide; meant for setup and scripts). Share pages under `/g/<share_id>` are public.
+Interactive docs: `http://<server>:8080/api/docs` (press **Authorize** and paste a key). The spec at
+`/api/openapi.json` describes sign-in, every request and every response, so AI tools and code generators can use it.
+
+All `/api` calls need `Authorization: Bearer <key>`:
+
+| Key | From | Can do |
+|---|---|---|
+| `tmk_...` | An API key from your account page | What its access allows: `read`, `draft` or `write` ([details](ai-assistants.md#api-keys)). Use this for scripts and AI tools |
+| `tm_...` | `POST /api/auth/login` | Everything you can. Used by the recorders and the editor |
+| The server key | `TRAILMARK_TOKEN` | Acts as an admin that sees every guide. Only for setup |
+
+A key that isn't allowed to make a call gets a 403 that says why. Share pages under `/g/<share_id>` are public.
+AI assistants connect to `/mcp`, see [AI assistants](ai-assistants.md).
+
+## Create a whole guide
+
+```bash
+curl http://<server>:8080/api/guides -H "Authorization: Bearer tmk_..." -H "Content-Type: application/json" -d '{
+  "title": "Unlock an account", "description": "When someone is locked out", "folder": "Accounts",
+  "steps": [
+    { "text": "Open **Users**" },
+    { "text": "Click **Unlock**", "tip": "It takes a minute to work.", "image": "<base64 PNG, JPEG or WebP>" }
+  ]}'
+```
+
+Up to 200 steps. `image` is optional. If any part is wrong, nothing is created and the error says which step.
 
 ## Accounts
 
@@ -16,6 +39,8 @@ admin that sees every guide; meant for setup and scripts). Share pages under `/g
 | GET | `/api/me` | You, plus your signed-in `devices` |
 | PUT | `/api/me/password` | `{ current, password }` |
 | DELETE | `/api/me/devices/{id}` | Sign out one device |
+| GET / POST | `/api/keys` | Your API keys / `{ name, access: read\|draft\|write, expires_in_days? }` → the key, shown once. Not callable with an API key |
+| DELETE | `/api/keys/{id}` | Revoke an API key |
 | GET / POST | `/api/admin/users` | Admin. List / `{ username, display_name?, team?, is_admin? }` → `{ user, invite_url }` |
 | PATCH | `/api/admin/users/{id}` | Admin. `{ display_name?, team?, is_admin?, disabled? }`. Disabling signs them out everywhere |
 | POST | `/api/admin/users/{id}/invite` | Admin. New invite / password-reset link; signs them out everywhere |
@@ -25,8 +50,8 @@ admin that sees every guide; meant for setup and scripts). Share pages under `/g
 
 | Method | Path | |
 |---|---|---|
-| GET | `/api/ping` | Check the token; returns the AI provider and `user` |
-| POST | `/api/guides` | `{ title, start_url?, library?, team? }` → new guide. `library` is `private` (default) or `shared`; `team` defaults to yours |
+| GET | `/api/ping` | Check the token; returns the AI provider, `user` and `access` (`full`, or the API key's access) |
+| POST | `/api/guides` | `{ title, description?, start_url?, library?, team?, folder?, steps? }` → new guide. `library` is `private` (default) or `shared`; `team` defaults to yours |
 | POST | `/api/guides/{id}/steps` | multipart: `event` (JSON) + `screenshot` (JPEG). The server writes the step text |
 
 `event` fields: `kind` (`click`, `type`, `select`, `key`, `navigate`), `target` `{ label, role, tag, selector, rect: {x,y,w,h}, checked?, field_type? }`,
@@ -69,6 +94,7 @@ instead of adding one.
 |---|---|
 | `/g/{share_id}` | Guide page (`?print=1` opens the print dialog, `?embed=1` is the compact view for iframes) |
 | `/g/{share_id}/guide.json` | The guide as data, for Guide me |
+| `/g/{share_id}/guide.md` | The guide as plain Markdown, with links to the screenshots |
 | `/g/{share_id}/export.docx` | Word document |
 | `/p/{share_id}` | A Page (`?print=1` opens the print dialog) |
 | `/g/{share_id}/img/{step_id}.jpg` | Screenshot (highlighted unless turned off) |

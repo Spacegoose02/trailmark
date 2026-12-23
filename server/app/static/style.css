@@ -154,3 +154,9 @@ a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff;
 .install-steps code{background:#eef0f6;border-radius:5px;padding:1px 6px;font-size:13px}
 .panel .share{max-width:520px}
 .panel .share code{max-width:none;flex:1}
+.row-key{display:grid;grid-template-columns:1.4fr 1.4fr .7fr auto;gap:12px;align-items:start}
+.row-key button{margin-top:34px}
+.new-key{margin:6px 0 12px;flex-direction:column;align-items:stretch}
+.copy-row code{user-select:all}
+.copy-row{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:10px;align-items:center}
+@media (max-width:760px){.row-key,.copy-row{grid-template-columns:minmax(0,1fr)}.row-key button{margin-top:0}}

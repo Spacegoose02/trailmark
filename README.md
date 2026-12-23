@@ -19,6 +19,8 @@ Record a task once and get a step-by-step how-to guide with screenshots, ready f
   AI translation into linked copies.
 - **Finding and sharing**: search every step, folders, view counts, Word/PDF/HTML/Markdown, embeds for wikis, and
   **Pages** that gather several guides into one document.
+- **AI assistants**: Claude and other assistants can search, read and draft guides over MCP, with API keys you can
+  limit to read-only.
 - **Guide me**: with the extension, a guide plays over the real web app and points at each thing to click.
 
 ```
@@ -64,6 +66,7 @@ Record with **Ctrl+Alt+R** (Windows app) or **Alt+Shift+R** (extension). Stoppin
 | [Editing and sharing](docs/editing-and-sharing.md) | Search and folders, editor, find private info, drawing, comments, history, AI polish and translation, share links, embeds, Word / PDF / HTML / Markdown, Pages |
 | [Racky integration](docs/racky.md) | Publish to Racky notes and doc sites |
 | [Troubleshooting](docs/troubleshooting.md) | Sign-in, recording, AI, Guide me and Windows app problems |
+| [AI assistants](docs/ai-assistants.md) | Connect Claude or another assistant, API keys and what each can do, Markdown links |
 | [API](docs/api.md) | For recorders and scripts |
 | [Dev log](docs/devlog.md) | What was built, decisions, bugs found and fixed |
 
