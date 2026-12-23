@@ -93,6 +93,9 @@ exe carries a product name and version.
 - **Typing**: buffered per field and sent as one step ("Type `hello` into **Search**") when you press Enter/Tab or
   click elsewhere. **Password fields are never recorded.** Untick "Include what I type" in Settings to record
   "Fill in **Search**" instead.
+- **Terminals** (Command Prompt, PowerShell, Windows Terminal, PuTTY and similar) don't tell Windows when they ask for a
+  password. What you type there is only quoted if it can be read on the terminal's screen after a prompt, so commands
+  show up and passwords don't. PuTTY's screen can't be read, so its steps never quote what you typed.
 - **Shortcuts** like Ctrl+S become "Press **Ctrl+S**".
 - Clicks on Trailmark's own menu and dialogs are ignored.
 

@@ -22,7 +22,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import accounts, ai, api_keys, db, history, images, mcp_server, privacy, racky, schemas
+from . import accounts, ai, api_keys, db, history, images, mcp_server, privacy, racky, schemas, sharing
 from .describe import describe
 from .docx_export import render_docx
 from .render import GUIDE_ME, render_guide, render_markdown, render_page
@@ -308,12 +308,14 @@ class PasswordIn(BaseModel):
     password: str
 
 
-@app.put("/api/me/password", responses=returns(schemas.Ok, 400))
-def me_password(body: PasswordIn, me: dict = Depends(auth)):
+@app.put("/api/me/password", responses=returns(schemas.PasswordChanged, 400))
+def me_password(body: PasswordIn, authorization: str = Header(default=""), me: dict = Depends(auth)):
+    """Changes the password and signs out your other devices."""
     if me.get("system"):
         raise HTTPException(400, "The server key has no password.")
-    _acct(accounts.change_password, me["id"], body.current, body.password)
-    return {"ok": True}
+    out = _acct(accounts.change_password, me["id"], body.current, body.password,
+                authorization.removeprefix("Bearer ").strip())
+    return {"ok": True, "signed_out": out}
 
 
 @app.delete("/api/me/devices/{token_id}", responses=returns(schemas.Ok))
@@ -810,8 +812,9 @@ async def replace_screenshot(step_id: str, screenshot: UploadFile = File(...), m
         picture, width, height = _to_jpeg(raw)
     except Exception:
         raise HTTPException(400, "That file isn't an image")
+    history.keep_picture(s)  # so restoring an older version brings it back
     step = db.update_step(step_id, {"has_shot": True, "redactions": [], "annotations": [], "clear_crop": True,
-                                    "clear_click": True, "vw": width, "vh": height})
+                                    "clear_click": True, "shot_id": uuid.uuid4().hex, "vw": width, "vh": height})
     images.save_upload(step, picture)
     return with_step_url(step)
 
@@ -904,8 +907,8 @@ async def polish(guide_id: str, me: dict = Depends(auth)):
         JOBS.pop(k)
     job = {"id": uuid.uuid4().hex, "guide_id": guide_id, "user_id": me["id"], "status": "queued", "done": 0,
            "total": len(g["steps"]) + 1, "error": None, "ended": None,
-           "before": {"title": g["title"], "description": g["description"],
-                      "steps": [{"id": s["id"], "text": s["text"], "tip": s["tip"]} for s in g["steps"]]}}
+           # What to put back on Undo. Filled in as things change, so it never holds something a person wrote since.
+           "before": {"title": None, "description": None, "steps": []}}
     JOBS[job["id"]] = job
     asyncio.create_task(_run_polish(g, job))
     return _job_view(job)
@@ -916,21 +919,31 @@ async def _run_polish(g: dict, job: dict):
         steps = g["steps"]
         new_texts = []
         for i, s in enumerate(steps):
-            img = None
-            f = images.served_file(s)
-            if f:
-                img = f.read_bytes()
+            seen = {"text": s["text"], "tip": s["tip"]}
+            now = db.get_step(s["id"])
+            if not now or {"text": now["text"], "tip": now["tip"]} != seen:  # deleted or edited while we were busy
+                if now:
+                    new_texts.append(now["text"])
+                job["done"] = i + 1
+                continue
+            f = images.served_file(now)
+            img = f.read_bytes() if f else None
             res = await ai.polish_step(s, new_texts[-1] if new_texts else "",
                                        steps[i + 1]["text"] if i + 1 < len(steps) else "", img)
             job["status"] = "running"
-            if i == 0:  # snapshot just before the first change, so "History" can bring the old text back
+            if not job["before"]["steps"]:  # just before the first change, so "History" can bring the old text back
                 history.checkpoint(g["id"], job["user_id"], "Before AI polish", force=True)
-            db.update_step(s["id"], res)
-            new_texts.append(res["text"])
+            if db.update_unless_edited("steps", s["id"], seen, res):
+                job["before"]["steps"].append({"id": s["id"], **seen})
+            now = db.get_step(s["id"])
+            if now:
+                new_texts.append(now["text"])
             job["done"] = i + 1
         if new_texts:
             meta = await ai.title_guide([{"text": t} for t in new_texts])
-            db.update_guide(g["id"], {"title": meta["title"] or None, "description": meta["summary"] or None})
+            for k, new in (("title", meta["title"]), ("description", meta["summary"])):
+                if new and db.update_unless_edited("guides", g["id"], {k: g[k]}, {k: new}):
+                    job["before"][k] = g[k]
         job["done"] = job["total"]
         job["status"] = "done"
     except Exception as e:  # report to the editor rather than crash the task
@@ -1154,7 +1167,7 @@ async def _run_translate(src: dict, target_id: str, language: str, job: dict):
                 shutil.copyfile(db.shot_path(s["id"]), db.shot_path(step["id"]))
                 images.render(step)
         db.update_guide(target_id, {"title": meta["title"], "description": meta["summary"],
-                                    "translated_at": time.time()})
+                                    "translated_at": src["updated_at"]})  # edits made meanwhile show as newer
         job["done"] = job["total"]
         job["status"] = "done"
     except Exception as e:
@@ -1340,17 +1353,17 @@ def view(share_id: str, print: int = 0, embed: int = 0):
 
 @app.get("/g/{share_id}/guide.json")
 def view_json(share_id: str):
-    """The guide as data, for the browser extension's on-screen walkthrough (Guide me)."""
+    """The guide as data, for the browser extension's on-screen walkthrough (Guide me). Addresses come without
+    secrets, and recorded names only while the step's text still shows them (see sharing.py)."""
     g = _public(share_id)
     base = f"{PUBLIC_URL}/g/{share_id}"
     steps = []
     for s in g["steps"]:
-        t = s["target"] or {}
-        steps.append({"id": s["id"], "kind": s["kind"], "text": s["text"], "tip": s["tip"], "url": s["url"],
-                      "page_title": s["page_title"],
-                      "target": {k: t.get(k) for k in ("selector", "label", "role", "tag") if t.get(k)},
+        steps.append({"id": s["id"], "kind": s["kind"], "text": s["text"], "tip": s["tip"],
+                      "url": sharing.public_address(s["url"]),
+                      "target": sharing.public_target(s),
                       "image_url": f"{base}/img/{s['id']}.jpg" if _img_file(s) else None})
-    return {"title": g["title"], "description": g["description"], "start_url": g["start_url"],
+    return {"title": g["title"], "description": g["description"], "start_url": sharing.public_address(g["start_url"]),
             "share_url": base, "steps": steps}
 
 

@@ -88,6 +88,8 @@ table.users{width:100%;border-collapse:collapse;background:#fff;border:1px solid
 .progress{height:4px;background:var(--line);border-radius:4px;overflow:hidden;width:140px}
 .progress div{height:100%;background:var(--accent);transition:width .3s}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;display:flex;gap:12px;align-items:center;z-index:9}
+#unsaved{position:sticky;top:0;z-index:8;background:#fff3dc;border-bottom:1px solid #f0d49b;color:#5b3a00;padding:10px 16px;text-align:center}
+#unsaved button{margin-left:8px}
 #toast button{background:transparent;color:#fff;border-color:#ffffff55}
 #toast[hidden],[hidden]{display:none!important}
 .crumbs{display:flex;justify-content:space-between;align-items:center}

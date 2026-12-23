@@ -1,5 +1,6 @@
 // Trailmark background worker: owns the recording, takes screenshots, uploads steps to the server.
 // Server URL and preferences sync between your browsers; the sign-in key stays on this device only.
+importScripts('private.js');
 const DEFAULTS = { server_url: 'http://localhost:8080', record_typed_values: true, blur_before_capture: true,
   blur_words: '', blur_selectors: '' };
 const settings = async () => ({ ...DEFAULTS, ...(await chrome.storage.sync.get(Object.keys(DEFAULTS))),
@@ -56,7 +57,7 @@ async function capture(windowId) {
 // ---------- Blur before the screenshot ----------
 // Every frame of the tab lays blur boxes over private text (see __tmMask in content.js) before the picture is
 // taken, so it never leaves the browser unblurred. They come off straight after.
-const lines = (s) => (s || '').split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+const { lines, cleanEvent } = globalThis.__tmPrivate;
 async function mask(tabId, s) {
   if (!s.blur_before_capture && s.record_typed_values) return false;
   const opts = s.blur_before_capture
@@ -169,7 +170,7 @@ function handleEvents(evs, tab, sender) {
       let ev = ready[i];
       if (holds[i]) { const drop = await holds[i]; if (drop) ev = applyDrag(ev, drop); }
       delete ev.gesture; delete ev.frame_offset;
-      if (!s.record_typed_values) delete ev.value;
+      ev = cleanEvent(ev, { blur: s.blur_before_capture, words: lines(s.blur_words), typed: s.record_typed_values });
       await upload(rec.guideId, ev, dataUrl);
     }
     const now = await getRec();
@@ -179,7 +180,7 @@ function handleEvents(evs, tab, sender) {
 }
 
 async function ensureContentScript(tabId) {
-  try { await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['content.js'] }); } catch { /* chrome:// pages etc. */ }
+  try { await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['private.js', 'content.js'] }); } catch { /* chrome:// pages etc. */ }
 }
 
 async function start(title, library) {

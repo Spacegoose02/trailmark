@@ -30,6 +30,24 @@ PATTERNS = [
 ]
 
 
+def is_card_number(text: str) -> bool:
+    """13 to 19 digits, maybe grouped with spaces or dashes, that pass the check every payment card has (Luhn)."""
+    if not re.fullmatch(r"\s*\d(?:[ -]?\d){12,18}\s*", text or ""):
+        return False
+    digits = [int(c) for c in text if c.isdigit()][::-1]
+    return sum(d if i % 2 == 0 else sum(divmod(2 * d, 10)) for i, d in enumerate(digits)) % 10 == 0
+
+
+def keep_out_of_text(value: str) -> bool:
+    """True for a typed value that must not be quoted in step text, whichever recorder sent it."""
+    if is_card_number(value):
+        return True
+    if not AUTO:
+        return False
+    low = value.lower()
+    return any(rx.search(value) for _, rx in PATTERNS) or any(w.lower() in low for w in EXTRA_WORDS)
+
+
 def available() -> bool:
     return bool(TESSERACT)
 

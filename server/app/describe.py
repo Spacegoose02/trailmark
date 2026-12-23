@@ -1,4 +1,5 @@
 """Turn a raw recorded event into a readable step sentence."""
+from . import privacy
 
 
 def _b(label: str) -> str:
@@ -18,7 +19,7 @@ def describe(ev: dict) -> str:
         field = _b(label)
         if t.get("field_type") == "password":
             s = f"Enter your password in {field}"
-        elif ev.get("value"):
+        elif ev.get("value") and not privacy.keep_out_of_text(str(ev["value"])):
             s = f"Type `{ev['value'].replace('`', '')}` into {field}"
         else:
             s = f"Fill in {field}"
@@ -26,7 +27,8 @@ def describe(ev: dict) -> str:
             s += " and press **Enter**"
         return s
     if kind == "select":
-        return f"Select **{(ev.get('value') or '').replace('*', '')}** from {_b(label)}"
+        value = str(ev.get("value") or "").replace("*", "").strip()
+        return f"Select **{value}** from {_b(label)}" if value else f"Choose an option from {_b(label)}"
     if kind == "key":
         return f"Press **{ev.get('value', 'Enter')}**"
     if kind == "drag":

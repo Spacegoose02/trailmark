@@ -34,6 +34,7 @@ import pystray
 import capture_geometry as geo
 import private_text
 import screen_text
+import typing_rules
 import winapi as win
 
 APP = "Trailmark"
@@ -181,6 +182,8 @@ class Recorder:
         if key in (keyboard.Key.ctrl_l, keyboard.Key.ctrl_r, keyboard.Key.alt_l, keyboard.Key.alt_r,
                    keyboard.Key.alt_gr, keyboard.Key.cmd, keyboard.Key.cmd_r):
             self.mods.add(str(key).split(".")[1].split("_")[0])
+            if key in (keyboard.Key.alt_r, keyboard.Key.alt_gr):
+                self.mods.add("altgr")
             return
         if self.active:
             self.events.put(("key", key, frozenset(self.mods)))
@@ -189,6 +192,8 @@ class Recorder:
         name = getattr(key, "name", "") or ""
         if name.startswith(("ctrl", "alt", "cmd")):
             self.mods.discard(name.split("_")[0])
+            if name in ("alt_r", "alt_gr"):
+                self.mods.discard("altgr")
 
     # ----- control
     def start(self, title, mode="screen", hwnd=None, region=None, library="private"):
@@ -320,7 +325,8 @@ class Recorder:
         if not self._in_scope_for_keys():
             return
         char = getattr(key, "char", None)
-        if mods & {"ctrl", "alt", "cmd"}:
+        if typing_rules.is_shortcut(mods, char):
+            mods = mods & typing_rules.CONTROL_KEYS
             if char and ord(char[0]) < 32:   # Ctrl+S arrives as '\x13'
                 char = chr(ord(char[0]) + 64)
             name = (char or getattr(key, "name", "") or "").upper()
@@ -354,8 +360,25 @@ class Recorder:
             if area is None:
                 return  # typing outside the chosen app/region
             target, window, proc = self._describe_control(c, area)
-            self.typing = {"target": target, "window": window, "proc": proc, "chars": [], "x": x, "y": y}
+            self.typing = {"target": target, "window": window, "proc": proc, "chars": [], "x": x, "y": y,
+                           "terminal": c if self._is_terminal(c, proc) else None}
         self.typing["chars"].append(char)
+
+    def _is_terminal(self, c, proc):
+        try:
+            top = c.GetTopLevelControl() if c else None
+            return typing_rules.is_terminal(top.ClassName if top else "", c.ClassName if c else "", proc)
+        except Exception:
+            return typing_rules.is_terminal("", "", proc)
+
+    def _shown_in_terminal(self, c, value):
+        """A terminal doesn't say when it asks for a password, so typed text only counts once it is on its screen."""
+        try:
+            pattern = c.GetPattern(uia.PatternId.TextPattern)
+            screen = "\n".join(r.GetText(-1) for r in pattern.GetVisibleRanges()) if pattern else ""
+        except Exception:
+            screen = ""  # PuTTY and others can't be read: leave the text out
+        return typing_rules.shown_after_prompt(value, screen)
 
     def _flush_typing(self, pressed_enter=False):
         t, self.typing = self.typing, None
@@ -373,7 +396,9 @@ class Recorder:
         ev = self._base_event("type", t["target"], t["window"], t["proc"], area)
         ev["pressed_enter"] = pressed_enter
         hide = []
-        if t["target"].get("field_type") != "password":
+        if t.get("terminal") is not None and not self._shown_in_terminal(t["terminal"], value):
+            pass  # maybe a password
+        elif t["target"].get("field_type") != "password":
             private = self.cfg.get("blur_before_capture", True) and private_text.is_private(value, self._words())
             if private or not self.cfg.get("record_typed_values", True):
                 # Out of the text, and hidden in this picture by the field's place, however well it can be read.

@@ -4,6 +4,7 @@ import os
 import secrets
 import sqlite3
 import time
+import unicodedata
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -117,6 +118,8 @@ MIGRATIONS = [
     "ALTER TABLE guides ADD COLUMN review_due REAL",
     "ALTER TABLE guides ADD COLUMN reviewed_at REAL",
     "ALTER TABLE guides ADD COLUMN reviewed_by TEXT",
+    # Which picture a step shows: '' for the recorded one, a new id each time it is replaced (see history.py).
+    "ALTER TABLE steps ADD COLUMN shot_id TEXT NOT NULL DEFAULT ''",
 ]
 
 
@@ -150,11 +153,18 @@ def guides_needing_sync(quiet_for: float) -> list[str]:
     return [r[0] for r in rows]
 
 
+def fold(s: str | None) -> str | None:
+    """Text for comparing without case, in any language, however its accents are stored."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", s).casefold()) if s is not None else None
+
+
 @contextmanager
 def conn():
     c = sqlite3.connect(DB_PATH)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys = ON")
+    # SQLite's own LOWER only knows A to Z, so "Über" and "Открыть" need Python's.
+    c.create_function("FOLD", 1, fold, deterministic=True)
     try:
         yield c
         c.commit()
@@ -211,10 +221,10 @@ def list_guides(viewer_id: str | None = None, library: str | None = None, team: 
         where.append("g.review_due<=?")
         args.append(time.time())
     for word in (q or "").split()[:8]:
-        pat = _like(word.lower())
-        where.append(r"""(LOWER(g.title) LIKE ? ESCAPE '\' OR LOWER(g.description) LIKE ? ESCAPE '\'
+        pat = _like(fold(word))
+        where.append(r"""(FOLD(g.title) LIKE ? ESCAPE '\' OR FOLD(g.description) LIKE ? ESCAPE '\'
                      OR EXISTS (SELECT 1 FROM steps x WHERE x.guide_id=g.id
-                                AND (LOWER(x.text) LIKE ? ESCAPE '\' OR LOWER(x.tip) LIKE ? ESCAPE '\')))""")
+                                AND (FOLD(x.text) LIKE ? ESCAPE '\' OR FOLD(x.tip) LIKE ? ESCAPE '\')))""")
         args += [pat] * 4
     if not see_all:
         where.append("(g.library='shared' OR g.owner_id=?)")
@@ -233,8 +243,8 @@ def list_guides(viewer_id: str | None = None, library: str | None = None, team: 
     words = (q or "").split()
     match_col, match_args = "NULL", []
     if words:  # the first step that mentions the first word, shown under the title in results
-        match_col = r"(SELECT text FROM steps x WHERE x.guide_id=g.id AND LOWER(x.text) LIKE ? ESCAPE '\' ORDER BY position LIMIT 1)"
-        match_args = [_like(words[0].lower())]
+        match_col = r"(SELECT text FROM steps x WHERE x.guide_id=g.id AND FOLD(x.text) LIKE ? ESCAPE '\' ORDER BY position LIMIT 1)"
+        match_args = [_like(fold(words[0]))]
     args = match_args + args
     sql = f"""SELECT g.*, COUNT(s.id) AS step_count, u.display_name AS owner_name, {match_col} AS match_text,
                      (SELECT COALESCE(SUM(views), 0) FROM guide_views v WHERE v.guide_id=g.id) AS views,
@@ -412,7 +422,7 @@ def add_step(guide_id: str, s: dict, after: str | None = None) -> dict:
 
 def update_step(step_id: str, fields: dict) -> dict | None:
     cols = {}
-    for k in ("text", "tip", "kind", "url", "page_title", "click_x", "click_y", "vw", "vh"):
+    for k in ("text", "tip", "kind", "url", "page_title", "shot_id", "click_x", "click_y", "vw", "vh"):
         if k in fields and fields[k] is not None:
             cols[k] = fields[k]
     for k in ("highlight", "has_shot"):
@@ -437,6 +447,20 @@ def update_step(step_id: str, fields: dict) -> dict | None:
             if row:
                 touch(c, row[0])
     return get_step(step_id)
+
+
+def update_unless_edited(table: str, item_id: str, seen: dict, new: dict) -> bool:
+    """Write `new` only if the row still holds what the caller read (`seen`). False when someone changed it since,
+    or it is gone, so slow work such as AI polish never overwrites a person's edit."""
+    assert table in ("guides", "steps")
+    with conn() as c:
+        done = c.execute(f"""UPDATE {table} SET {', '.join(f'{k}=?' for k in new)}
+                             WHERE id=? AND {' AND '.join(f'{k}=?' for k in seen)}""",
+                         (*new.values(), item_id, *seen.values())).rowcount == 1
+        if done:
+            touch(c, item_id if table == "guides" else
+                  c.execute("SELECT guide_id FROM steps WHERE id=?", (item_id,)).fetchone()[0])
+    return done
 
 
 def delete_step(step_id: str):
